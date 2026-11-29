@@ -1,5 +1,9 @@
 package dev.agentbrowser.settings
 
+import androidx.compose.material3.AlertDialog
+import androidx.compose.foundation.clickable
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import dev.agentbrowser.translate.TranslateTarget
 import dev.agentbrowser.ui.LocalStrings
 import androidx.compose.foundation.layout.Arrangement
@@ -62,6 +66,7 @@ import dev.agentbrowser.ui.SectionLabel
 fun SettingsScreen(
     settings: AppSettings,
     onBack: () -> Unit,
+    onClearBrowsingData: (done: () -> Unit) -> Unit = { it() },
     extraSections: @Composable (snackbar: SnackbarHostState) -> Unit = {},
 ) {
     val s = LocalStrings.current
@@ -79,6 +84,7 @@ fun SettingsScreen(
             TranslationSettings(settings)
             SectionLabel(s.protection)
             ProtectionSwitches(settings)
+            ClearBrowsingData(onClearBrowsingData, snackbar)
             SectionLabel(s.language)
             LanguagePicker(settings)
             extraSections(snackbar)
@@ -183,8 +189,42 @@ private fun ProtectionSwitches(settings: AppSettings) {
     val s = LocalStrings.current
     val adBlock by settings.adBlock.collectAsState()
     val encryptedDns by settings.encryptedDns.collectAsState()
+    val privacy by settings.privacy.collectAsState()
+    val privateTabs by settings.privateTabs.collectAsState()
+    SwitchRow(s.privateTabs, s.privateTabsNote, privateTabs, settings::setPrivateTabs)
+    SwitchRow(s.strictTracking, s.strictTrackingNote, privacy.strictTracking) { settings.setPrivacy(privacy.copy(strictTracking = it)) }
     SwitchRow(s.adBlock, s.adBlockNote, adBlock, settings::setAdBlock)
+    SwitchRow(s.stripTracking, s.stripTrackingNote, privacy.stripTracking) { settings.setPrivacy(privacy.copy(stripTracking = it)) }
+    SwitchRow(s.httpsOnly, s.httpsOnlyNote, privacy.httpsOnly) { settings.setPrivacy(privacy.copy(httpsOnly = it)) }
+    SwitchRow(s.doNotTrack, s.doNotTrackNote, privacy.doNotTrack) { settings.setPrivacy(privacy.copy(doNotTrack = it)) }
     SwitchRow(s.encryptedDns, s.encryptedDnsNote, encryptedDns, settings::setEncryptedDns)
+}
+
+@Composable
+private fun ClearBrowsingData(clear: (done: () -> Unit) -> Unit, snackbar: SnackbarHostState) {
+    val s = LocalStrings.current
+    val scope = rememberCoroutineScope()
+    var asking by remember { mutableStateOf(false) }
+    ListItem(
+        headlineContent = { Text(s.clearBrowsingData) },
+        supportingContent = { Text(s.clearBrowsingDataNote) },
+        colors = ListItemDefaults.colors(containerColor = Color.Transparent),
+        modifier = Modifier.clickable { asking = true },
+    )
+    if (asking) {
+        AlertDialog(
+            onDismissRequest = { asking = false },
+            title = { Text(s.clearBrowsingDataQuestion) },
+            text = { Text(s.clearBrowsingDataWarning) },
+            confirmButton = {
+                TextButton(onClick = {
+                    asking = false
+                    clear { scope.launch { snackbar.showSnackbar(s.browsingDataCleared) } }
+                }) { Text(s.clear) }
+            },
+            dismissButton = { TextButton(onClick = { asking = false }) { Text(s.cancel) } },
+        )
+    }
 }
 
 @Composable

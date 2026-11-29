@@ -1,5 +1,6 @@
 package dev.agentbrowser
 
+import dev.agentbrowser.browser.SiteIcons
 import dev.agentbrowser.translate.TranslationModel
 import dev.agentbrowser.agent.Block
 import dev.agentbrowser.agent.Message
@@ -34,6 +35,7 @@ class App : Application() {
 
     val database: AppDatabase by lazy { AppDatabase(this) }
     val bookmarks: BookmarkRepository by lazy { BookmarkRepository(database) }
+    val siteIcons: SiteIcons by lazy { SiteIcons(File(filesDir, "site-icons")) }
     val logins: LoginRepository by lazy { LoginRepository(database, secrets) }
     val loginPrompts = LoginPromptDelegate()
 
@@ -43,12 +45,17 @@ class App : Application() {
             this,
             encryptedDns = settings.encryptedDns.value,
             adBlock = settings.adBlock.value,
+            privacy = settings.privacy.value,
+            privateTabs = settings.privateTabs.value,
         ).also { controller ->
             controller.runtime.autocompleteStorageDelegate = GeckoLoginStorage(logins, scope)
             controller.promptDelegate = loginPrompts
+            controller.strings = settings::strings
             controller.onPageLoaded = { tab -> translations.onPageLoaded(tab) }
             scope.launch { settings.adBlock.collect(controller::setAdBlock) }
             scope.launch { settings.encryptedDns.collect(controller::setEncryptedDns) }
+            scope.launch { settings.privacy.collect(controller::setPrivacy) }
+            scope.launch { settings.privateTabs.collect(controller::setPrivateTabs) }
         }
     }
 

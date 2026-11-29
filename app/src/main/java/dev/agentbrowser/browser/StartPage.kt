@@ -1,5 +1,18 @@
 package dev.agentbrowser.browser
 
+import dev.agentbrowser.ui.AppMenu
+import dev.agentbrowser.ui.LocalStrings
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.getValue
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.ui.unit.Dp
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.background
@@ -31,11 +44,11 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.agentbrowser.R
 
-data class Shortcut(val title: String, val url: String)
+data class Shortcut(val id: Long, val title: String, val url: String)
 
 /**
- * What a blank tab shows: the mark at the centre, and the user's own bookmarks under it when there are
- * any. Typing happens in the bar below.
+ * What a blank tab shows: the mark at the centre, and under it the bookmarks the user pinned to the start page,
+ * each with its site's own icon. A long press takes one off.
  */
 @Composable
 fun StartPage(
@@ -43,14 +56,16 @@ fun StartPage(
     onOpen: (url: String) -> Unit,
     modifier: Modifier = Modifier,
     bottomInset: Dp = 0.dp,
+    iconFor: suspend (url: String) -> ImageBitmap? = { null },
+    onUnpin: (id: Long) -> Unit = {},
 ) {
     val colors = MaterialTheme.colorScheme
-    val shortcuts = bookmarks.take(8)
+    val shortcuts = bookmarks.take(12)
     Surface(color = colors.surface, modifier = modifier.fillMaxSize().clip(RoundedCornerShape(0.dp))) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.TopCenter) {
         // The background runs under a floating bar; the mark and the bookmarks keep clear of it.
         Column(
-            Modifier.widthIn(max = 720.dp).fillMaxSize().padding(horizontal = 28.dp).padding(bottom = bottomInset),
+            Modifier.widthIn(max = 560.dp).fillMaxSize().padding(horizontal = 20.dp).padding(bottom = bottomInset),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
             Spacer(Modifier.weight(if (shortcuts.isEmpty()) 1f else 0.7f))
@@ -58,14 +73,17 @@ fun StartPage(
                 painterResource(R.drawable.ic_mark),
                 contentDescription = null,
                 tint = colors.primary,
-                modifier = Modifier.size(128.dp),
+                modifier = Modifier.size(if (shortcuts.isEmpty()) 128.dp else 96.dp),
             )
             if (shortcuts.isNotEmpty()) {
-                Spacer(Modifier.height(56.dp))
+                Spacer(Modifier.height(48.dp))
                 shortcuts.chunked(4).forEach { row ->
-                    Row(Modifier.fillMaxWidth().padding(bottom = 20.dp), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                        row.forEach { shortcut -> ShortcutTile(shortcut, onOpen, Modifier.weight(1f)) }
-                        repeat(4 - row.size) { Spacer(Modifier.weight(1f)) }
+                    // A short row sits in the middle, under the mark.
+                    Row(
+                        Modifier.fillMaxWidth().padding(bottom = 16.dp),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally),
+                    ) {
+                        row.forEach { shortcut -> ShortcutTile(shortcut, onOpen, iconFor, onUnpin, Modifier.width(72.dp)) }
                     }
                 }
             }
@@ -75,33 +93,63 @@ fun StartPage(
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun ShortcutTile(shortcut: Shortcut, onOpen: (String) -> Unit, modifier: Modifier = Modifier) {
+private fun ShortcutTile(
+    shortcut: Shortcut,
+    onOpen: (String) -> Unit,
+    iconFor: suspend (String) -> ImageBitmap?,
+    onUnpin: (Long) -> Unit,
+    modifier: Modifier = Modifier,
+) {
     val colors = MaterialTheme.colorScheme
-    Column(
-        modifier.clip(RoundedCornerShape(16.dp)).clickable { onOpen(shortcut.url) }.padding(vertical = 4.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-    ) {
-        Box(
-            Modifier.size(56.dp).background(colors.surfaceContainerHigh, RoundedCornerShape(18.dp)),
-            contentAlignment = Alignment.Center,
+    val s = LocalStrings.current
+    val icon by produceState<ImageBitmap?>(null, shortcut.url) { value = iconFor(shortcut.url) }
+    var menu by remember { mutableStateOf(false) }
+    Box(modifier) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .combinedClickable(onClick = { onOpen(shortcut.url) }, onLongClick = { menu = true })
+                .padding(vertical = 6.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
         ) {
+            Box(
+                Modifier.size(56.dp).background(colors.surfaceContainerHigh, RoundedCornerShape(18.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                val bitmap = icon
+                if (bitmap != null) {
+                    Image(bitmap, contentDescription = null, modifier = Modifier.size(32.dp).clip(RoundedCornerShape(8.dp)))
+                } else {
+                    Text(
+                        shortcut.title.trim().take(1).uppercase(),
+                        style = MaterialTheme.typography.titleLarge,
+                        fontWeight = FontWeight.SemiBold,
+                        color = colors.primary,
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
             Text(
-                shortcut.title.trim().take(1).uppercase(),
-                style = MaterialTheme.typography.titleLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = colors.primary,
+                shortcut.title,
+                style = MaterialTheme.typography.bodySmall,
+                color = colors.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                textAlign = TextAlign.Center,
+                modifier = Modifier.padding(horizontal = 4.dp),
             )
         }
-        Spacer(Modifier.height(8.dp))
-        Text(
-            shortcut.title,
-            style = MaterialTheme.typography.bodySmall,
-            color = colors.onSurfaceVariant,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.width(72.dp),
-        )
+        AppMenu(expanded = menu, onDismissRequest = { menu = false }) {
+            DropdownMenuItem(
+                text = { Text(s.removeFromStartPage) },
+                onClick = {
+                    menu = false
+                    onUnpin(shortcut.id)
+                },
+            )
+        }
     }
 }

@@ -1,5 +1,7 @@
 package dev.agentbrowser
 
+import kotlinx.coroutines.flow.MutableStateFlow
+import dev.agentbrowser.bookmarks.BookmarkDialog
 import android.os.Build
 import androidx.compose.runtime.remember
 import dev.agentbrowser.browser.KeyShortcut
@@ -44,6 +46,9 @@ import java.util.Locale
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    /** Counts links other apps hand over, so a screen in front of the browser gives way to the page. */
+    private val linksOpened = MutableStateFlow(0)
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
@@ -62,6 +67,10 @@ class MainActivity : ComponentActivity() {
             val desktopSite = wantsDesktopSite(desktopChoice, displayDp)
             LaunchedEffect(desktopSite) { app.browser.setDesktopSite(desktopSite) }
             var screen by rememberSaveable { mutableStateOf("browser") }
+            val links by linksOpened.collectAsState()
+            LaunchedEffect(links) { if (links > 0) screen = "browser" }
+            // Pages saved one after another usually go to the same folder.
+            var lastFolder by rememberSaveable { mutableStateOf("") }
             val scope = rememberCoroutineScope()
             val language by app.settings.language.collectAsState()
             val strings = stringsFor(language, Locale.getDefault().language)
@@ -73,7 +82,11 @@ class MainActivity : ComponentActivity() {
                         when (screen) {
                             "settings" -> {
                                 BackHandler { screen = "browser" }
-                                SettingsScreen(app.settings, onBack = { screen = "browser" }) { snackbar ->
+                                SettingsScreen(
+                                    app.settings,
+                                    onBack = { screen = "browser" },
+                                    onClearBrowsingData = { done -> app.browser.clearBrowsingData(done) },
+                                ) { snackbar ->
                                     ImportSection(app.bookmarks, app.logins, snackbar, onShowPasswords = { screen = "passwords" })
                                     UpdateSection(app.updater, BuildConfig.VERSION_NAME, app.scope)
                                 }
@@ -92,6 +105,8 @@ class MainActivity : ComponentActivity() {
                                     },
                                     onImport = { screen = "settings" },
                                     onBack = { screen = "browser" },
+                                    // Only icons already kept: opening the list must not contact every bookmarked site.
+                                    iconFor = app.siteIcons::cached,
                                 )
                             }
                             else -> {
@@ -101,25 +116,52 @@ class MainActivity : ComponentActivity() {
                                 val searchEngine by app.settings.searchEngine.collectAsState()
                                 val saved = bookmarks.any { it.url == url }
                                 val updateState by app.updater.state.collectAsState()
+                                var bookmarkDialog by remember { mutableStateOf(false) }
                                 BrowserScreen(
                                     controller = app.browser,
                                     chat = app.chat,
                                     loginPrompts = app.loginPrompts,
-                                    shortcuts = bookmarks.map { Shortcut(it.title, it.url) },
+                                    shortcuts = bookmarks.filter { it.pinned }.sortedBy { it.pinnedAt }.map { Shortcut(it.id, it.title, it.url) },
+                                    shortcutIcon = app.siteIcons::icon,
+                                    onUnpin = { id -> scope.launch { app.bookmarks.setPinned(id, false) } },
                                     searchUrl = searchEngine.queryUrl,
                                     isBookmarked = saved,
                                     updateAvailable = updateState.hasUpdate,
                                     shortcutEvents = app.shortcuts,
                                     onTranslate = { app.translations.translate(app.browser.current.value) },
                                     onShowOriginal = { app.translations.showOriginal(app.browser.current.value) },
-                                    onToggleBookmark = {
-                                        scope.launch {
-                                            if (saved) app.bookmarks.deleteByUrl(url) else app.bookmarks.add(title, url)
-                                        }
-                                    },
+                                    // Saving a page asks where to put it; a saved one opens to be changed or deleted.
+                                    onToggleBookmark = { bookmarkDialog = true },
                                     onBookmarks = { screen = "bookmarks" },
                                     onSettings = { screen = "settings" },
                                 )
+                                if (bookmarkDialog) {
+                                    val existing = bookmarks.firstOrNull { it.url == url }
+                                    val folders by app.bookmarks.folders.collectAsState()
+                                    BookmarkDialog(
+                                        title = if (existing == null) strings.addBookmark else strings.editBookmark,
+                                        initialName = existing?.title ?: title.ifBlank { url },
+                                        initialFolder = existing?.folder ?: lastFolder,
+                                        initialPinned = existing?.pinned ?: false,
+                                        folders = folders,
+                                        onCreateFolder = app.bookmarks::createFolder,
+                                        onSave = { name, folder, pinned ->
+                                            bookmarkDialog = false
+                                            lastFolder = folder
+                                            scope.launch {
+                                                if (existing == null) app.bookmarks.add(name, url, folder, pinned)
+                                                else app.bookmarks.update(existing.id, name, folder, pinned)
+                                            }
+                                        },
+                                        onDelete = existing?.let { bookmark ->
+                                            {
+                                                bookmarkDialog = false
+                                                scope.launch { app.bookmarks.delete(bookmark.id) }
+                                            }
+                                        },
+                                        onDismiss = { bookmarkDialog = false },
+                                    )
+                                }
                             }
                         }
                     }
@@ -162,6 +204,7 @@ class MainActivity : ComponentActivity() {
         val link = intent?.takeIf { it.action == Intent.ACTION_VIEW }?.dataString ?: return
         if (link.startsWith("http://", ignoreCase = true) || link.startsWith("https://", ignoreCase = true)) {
             (application as App).browser.openLink(link)
+            linksOpened.value++
         }
     }
 }

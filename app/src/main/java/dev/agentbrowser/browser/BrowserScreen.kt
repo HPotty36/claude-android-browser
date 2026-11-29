@@ -1,5 +1,8 @@
 package dev.agentbrowser.browser
 
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.res.vectorResource
+import androidx.compose.material.icons.outlined.Tab
 import dev.agentbrowser.chat.typedLineBreak
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.ui.platform.LocalDensity
@@ -133,6 +136,8 @@ fun BrowserScreen(
     chat: ChatViewModel,
     loginPrompts: LoginPromptDelegate,
     shortcuts: List<Shortcut>,
+    shortcutIcon: suspend (url: String) -> ImageBitmap?,
+    onUnpin: (id: Long) -> Unit,
     searchUrl: String,
     isBookmarked: Boolean,
     updateAvailable: Boolean,
@@ -384,7 +389,15 @@ fun BrowserScreen(
                             modifier = Modifier.fillMaxSize(),
                         )
                         val pageFoot = if (pageAtFoot) footInset else 0.dp
-                        if (onStartPage) StartPage(shortcuts, onOpen = controller::load, bottomInset = pageFoot)
+                        if (onStartPage) {
+                            StartPage(
+                                shortcuts,
+                                onOpen = controller::load,
+                                bottomInset = pageFoot,
+                                iconFor = shortcutIcon,
+                                onUnpin = onUnpin,
+                            )
+                        }
                         // The page wears the accent while Claude has the controls.
                         if (agentRunning) Box(Modifier.fillMaxSize().border(2.dp, colors.primary))
                     }
@@ -439,6 +452,8 @@ private fun CommandBar(
     val canGoBack by controller.canGoBack.collectAsState()
     val canGoForward by controller.canGoForward.collectAsState()
     val tabs by controller.tabs.collectAsState()
+    val currentTab by controller.current.collectAsState()
+    val privateTab = currentTab.private
     val loading = progress in 1..99 && !onStartPage
     // Editing swaps the read-only host for a fresh text field, so the field always starts from the full URL.
     var editing by addressEdit
@@ -510,6 +525,15 @@ private fun CommandBar(
                         .padding(start = 20.dp, end = 4.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    if (privateTab) {
+                        Icon(
+                            painterResource(R.drawable.ic_private),
+                            contentDescription = s.privateTab,
+                            tint = colors.tertiary,
+                            modifier = Modifier.size(20.dp),
+                        )
+                        Spacer(Modifier.width(8.dp))
+                    }
                     Icon(
                         when {
                             onStartPage -> Icons.Outlined.Search
@@ -627,6 +651,12 @@ private fun CommandBar(
                         }
                         if (updateAvailable) item(s.updateMenu, Icons.Outlined.SystemUpdate, action = onSettings)
                         item(s.newTab, Icons.Filled.Add) { controller.newTab() }
+                        // The other kind of tab than new tabs are by default.
+                        if (controller.privateTabs) {
+                            item(s.newNormalTab, Icons.Outlined.Tab) { controller.newTab(private = false) }
+                        } else {
+                            item(s.newPrivateTab, ImageVector.vectorResource(R.drawable.ic_private)) { controller.newTab(private = true) }
+                        }
                         when (translation) {
                             TranslationState.Off, TranslationState.Failed ->
                                 item(s.translatePage, Icons.Outlined.Translate, enabled = !onStartPage, action = onTranslate)
@@ -675,6 +705,11 @@ private fun TabsSheet(controller: BrowserController, onDismiss: () -> Unit) {
                 val blank = url.isEmpty() || url == HOME_URL
                 val selected = tab.id == current.id
                 ListItem(
+                    leadingContent = if (tab.private) {
+                        { Icon(painterResource(R.drawable.ic_private), contentDescription = s.privateTab, modifier = Modifier.size(20.dp)) }
+                    } else {
+                        null
+                    },
                     headlineContent = {
                         Text(if (blank) s.newTab else title.ifBlank { displayHost(url) }, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     },

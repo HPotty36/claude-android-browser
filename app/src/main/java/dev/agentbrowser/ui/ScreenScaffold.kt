@@ -32,9 +32,9 @@ fun ScreenScaffold(
     title: String,
     onBack: () -> Unit,
     actions: @Composable RowScope.() -> Unit = {},
+    snackbar: SnackbarHostState = remember { SnackbarHostState() },
     content: @Composable (snackbar: SnackbarHostState) -> Unit,
 ) {
-    val snackbar = remember { SnackbarHostState() }
     Scaffold(
         topBar = {
             TopAppBar(

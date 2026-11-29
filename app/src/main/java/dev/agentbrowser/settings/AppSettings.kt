@@ -1,5 +1,6 @@
 package dev.agentbrowser.settings
 
+import dev.agentbrowser.browser.Privacy
 import android.content.Context
 import dev.agentbrowser.browser.DesktopSite
 import dev.agentbrowser.browser.SearchEngine
@@ -80,6 +81,35 @@ class AppSettings(context: Context, private val secrets: SecretStore, prefsName:
     fun setAdBlock(on: Boolean) {
         prefs.edit().putBoolean("ad_block", on).apply()
         _adBlock.value = on
+    }
+
+    private val _privacy = MutableStateFlow(
+        Privacy(
+            strictTracking = prefs.getBoolean("strict_tracking", true),
+            stripTracking = prefs.getBoolean("strip_tracking", true),
+            httpsOnly = prefs.getBoolean("https_only", true),
+            doNotTrack = prefs.getBoolean("do_not_track", true),
+        ),
+    )
+    val privacy: StateFlow<Privacy> = _privacy
+
+    fun setPrivacy(privacy: Privacy) {
+        prefs.edit()
+            .putBoolean("strict_tracking", privacy.strictTracking)
+            .putBoolean("strip_tracking", privacy.stripTracking)
+            .putBoolean("https_only", privacy.httpsOnly)
+            .putBoolean("do_not_track", privacy.doNotTrack)
+            .apply()
+        _privacy.value = privacy
+    }
+
+    private val _privateTabs = MutableStateFlow(prefs.getBoolean("private_tabs", true))
+    /** Whether new tabs keep no cookies, site data or history once they are closed. */
+    val privateTabs: StateFlow<Boolean> = _privateTabs
+
+    fun setPrivateTabs(on: Boolean) {
+        prefs.edit().putBoolean("private_tabs", on).apply()
+        _privateTabs.value = on
     }
 
     private val _encryptedDns = MutableStateFlow(prefs.getBoolean("encrypted_dns", true))

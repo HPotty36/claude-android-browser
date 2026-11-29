@@ -1,5 +1,8 @@
 package dev.agentbrowser.browser
 
+import org.mozilla.geckoview.StorageController
+import dev.agentbrowser.ui.Strings
+import dev.agentbrowser.ui.En
 import android.content.Context
 import android.graphics.Bitmap
 import android.os.SystemClock
@@ -42,6 +45,9 @@ private fun trrMode(on: Boolean) =
 
 /** One open page: its engine session and what the chrome shows about it. */
 class Tab internal constructor(val id: Long, val session: GeckoSession, capture: suspend () -> Bitmap?) {
+    /** A private tab keeps no history, cookies or site data once it is closed. */
+    val private: Boolean get() = session.settings.usePrivateMode
+
     internal val _url = MutableStateFlow("")
     internal val _title = MutableStateFlow("")
     internal val _progress = MutableStateFlow(100)
@@ -97,6 +103,8 @@ class BrowserController(
     scope: CoroutineScope = MainScope(),
     encryptedDns: Boolean = true,
     adBlock: Boolean = true,
+    privacy: Privacy = Privacy(),
+    privateTabs: Boolean = true,
 ) {
     // With encrypted DNS on, the engine also uses ECH on sites that publish a key for it.
     val runtime: GeckoRuntime = GeckoRuntime.create(
@@ -104,8 +112,21 @@ class BrowserController(
         GeckoRuntimeSettings.Builder()
             .trustedRecursiveResolverUri(DOH_URL)
             .trustedRecursiveResolverMode(trrMode(encryptedDns))
-            .build(),
+            .build()
+            .also { it.apply(privacy) },
     )
+
+    /** The app's words, for the pages the app shows in a tab itself. */
+    var strings: () -> Strings = { En }
+
+    /** What the engine does to keep sites from following the user. */
+    var privacy: Privacy = privacy
+        private set
+
+    fun setPrivacy(privacy: Privacy) {
+        this.privacy = privacy
+        runtime.settings.apply(privacy)
+    }
 
     /** Set by the screen that shows the page; returns what is visible, or null when nothing is attached. */
     var capturePage: (suspend () -> Bitmap?)? = null
@@ -149,7 +170,17 @@ class BrowserController(
     private val _tabs = MutableStateFlow<List<Tab>>(emptyList())
     val tabs: StateFlow<List<Tab>> = _tabs
 
-    private val _current = MutableStateFlow(addTab(GeckoSession(), HOME_URL))
+    /** Whether a new tab is private unless asked for otherwise. Tabs already open stay as they are. */
+    var privateTabs: Boolean = privateTabs
+        private set
+
+    fun setPrivateTabs(on: Boolean) {
+        privateTabs = on
+    }
+
+    private fun newSession(private: Boolean) = GeckoSession(GeckoSessionSettings.Builder().usePrivateMode(private).build())
+
+    private val _current = MutableStateFlow(addTab(newSession(privateTabs), HOME_URL))
     val current: StateFlow<Tab> = _current
 
     val url: StateFlow<String> = current.flatMapLatest { it.url }.stateIn(scope, SharingStarted.Eagerly, "")
@@ -167,6 +198,7 @@ class BrowserController(
     init {
         runtime.webExtensionController
             .ensureBuiltIn("resource://android/assets/agent/", "agent@agentbrowser")
+            .then { installed -> allowInPrivateTabs(installed) }
             .accept(
                 { installed -> onExtensionReady(installed) },
                 { error ->
@@ -179,11 +211,20 @@ class BrowserController(
     init {
         runtime.webExtensionController
             .ensureBuiltIn("resource://android/assets/ublock/", AD_BLOCKER_ID)
+            .then { installed -> allowInPrivateTabs(installed) }
             .accept(
                 { installed -> onAdBlocker(installed) },
                 { error -> Log.e("AgentBrowser", "ad blocker failed to install", error) },
             )
     }
+
+    /** Built-in extensions work in private tabs too: the page script for Claude, and the ad blocker. */
+    private fun allowInPrivateTabs(installed: WebExtension?): GeckoResult<WebExtension> =
+        if (installed == null || installed.metaData.allowedInPrivateBrowsing) {
+            GeckoResult.fromValue(installed)
+        } else {
+            runtime.webExtensionController.setAllowedInPrivateBrowsing(installed, true)
+        }
 
     private fun onAdBlocker(installed: WebExtension?) {
         adBlocker = installed ?: return
@@ -287,9 +328,13 @@ class BrowserController(
                 request: GeckoSession.NavigationDelegate.LoadRequest,
             ): GeckoResult<AllowOrDeny>? {
                 if (isWebAddress(request.uri)) {
-                    val desktop = if (desktopSite && !request.isRedirect) desktopUrl(request.uri) else null
-                    if (desktop == null || !tab.mayLeaveMobileHost(request.uri)) return null
-                    session.loadUri(desktop)
+                    // Tracking tags come off every page load, links and redirects included: the engine only strips
+                    // some of them, between sites it can tell apart.
+                    val clean = cleaned(request.uri)
+                    val desktop = if (desktopSite && !request.isRedirect) desktopUrl(clean) else null
+                    val target = if (desktop != null && tab.mayLeaveMobileHost(clean)) desktop else clean
+                    if (target == request.uri) return null
+                    session.loadUri(target)
                     return GeckoResult.deny()
                 }
                 _externalLink.value = request.uri
@@ -297,6 +342,10 @@ class BrowserController(
             }
 
             override fun onLoadError(session: GeckoSession, uri: String?, error: WebRequestError): GeckoResult<String>? {
+                if (uri != null && error.code == WebRequestError.ERROR_HTTPS_ONLY) {
+                    val host = uri.substringAfter("://").substringBefore('/').substringBefore('?')
+                    return GeckoResult.fromValue(httpsOnlyPage(host, strings()))
+                }
                 if (uri != null && error.code == WebRequestError.ERROR_UNKNOWN_PROTOCOL && !isWebAddress(uri)) {
                     _externalLink.value = uri
                 }
@@ -305,7 +354,8 @@ class BrowserController(
 
             // A link that wants its own window gets its own tab.
             override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession> {
-                val child = GeckoSession()
+                // A window a private page opens is private too; otherwise the page could carry what it knows out of it.
+                val child = newSession(session.settings.usePrivateMode)
                 _current.value = addTab(child, url = null)
                 return GeckoResult.fromValue(child)
             }
@@ -358,8 +408,27 @@ class BrowserController(
         if (linkNeedsNewTab(tab.url.value, tab.pendingUrl)) newTab(url) else load(url)
     }
 
-    /** Opens [url] in a new tab and switches to it. */
-    fun newTab(url: String = HOME_URL): Tab = addTab(GeckoSession(), url).also { _current.value = it }
+    private fun cleaned(url: String) = if (privacy.stripTracking) withoutTrackingParameters(url) else url
+
+    /** Opens [url] in a new tab and switches to it; a private one unless asked for otherwise. */
+    fun newTab(url: String = HOME_URL, private: Boolean = privateTabs): Tab =
+        addTab(newSession(private), cleaned(url)).also { _current.value = it }
+
+    /**
+     * Forgets what normal tabs kept: cookies, site data, caches, site settings and every tab's history.
+     * Private tabs keep none of it to begin with.
+     */
+    fun clearBrowsingData(done: () -> Unit = {}) {
+        _tabs.value.forEach { it.session.purgeHistory() }
+        val flags = StorageController.ClearFlags.SITE_DATA or StorageController.ClearFlags.ALL_CACHES
+        runtime.storageController.clearData(flags).accept(
+            { done() },
+            { error ->
+                Log.e("AgentBrowser", "browsing data could not be cleared", error)
+                done()
+            },
+        )
+    }
 
     fun select(id: Long) {
         _tabs.value.firstOrNull { it.id == id }?.let { _current.value = it }
@@ -380,7 +449,8 @@ class BrowserController(
     /** A load requested before the extension is ready waits for it instead of racing it. */
     fun load(url: String) {
         val tab = _current.value
-        if (extensionReady) tab.session.loadUri(url) else tab.pendingUrl = url
+        val address = cleaned(url)
+        if (extensionReady) tab.session.loadUri(address) else tab.pendingUrl = address
     }
 
     fun back() = _current.value.session.goBack()

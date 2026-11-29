@@ -42,6 +42,8 @@ On a desktop you can hand browser work to Claude. On a phone there has been no g
 | **Tabs** | Keep several pages open; switch or close them from the list. Links that ask for a new window open a new tab. |
 | **Search** | DuckDuckGo by default; Google, Naver, Bing and Brave Search in settings. |
 | **Ad blocking** | uBlock Origin is built in and on by default; a switch in settings turns it off. |
+| **Privacy** | On by default, each with its own switch in Settings → Privacy: new tabs are private (no history, cookies or site data kept once closed; ⋮ → New normal tab opens the other kind), strict tracking protection (trackers, fingerprinting and cryptomining scripts blocked, each site's cookies kept to itself), tracking tags such as utm_source and fbclid taken out of links, HTTPS only (a site without it opens after a warning), and the Global Privacy Control signal. Settings also clears history and cookies. |
+| **Bookmarks** | Folders you can open, create, rename and delete; long-press to select many and move or delete them (with undo). Saving a page asks for its folder. Bookmarks you choose to show on the start page appear there with the site's own icon, fetched from the site itself. |
 | **Encrypted DNS** | Site lookups go over HTTPS (Cloudflare) by default, which gets past DNS-based blocking. Sites that support ECH also hide their name while connecting. |
 | **Desktop site** | Tablets, unfolded foldables and external displays get the desktop version of pages; phones get the mobile one. Settings can force either. |
 | **Translation** | Pages that are in neither Korean nor English are translated into Korean by themselves, through the Anthropic API (Claude Haiku). ⋮ → Translate page does it for any page, and the icon in the address bar brings the original back. A red icon means some of the text could not be translated; tap it to try that part again. Settings can turn the automatic part off or translate into English instead. |
@@ -137,7 +139,9 @@ Claude is sent a numbered text list of the buttons, links and inputs rather than
 - JavaScript alert/confirm dialogs, `<select>` dropdowns and file pickers do not appear.
 - Sign-ins that return to their app through an ordinary `https://` link (an app link) stay in the browser. Dragging the side panel wider is not there yet.
 - Claude cannot read or operate elements inside iframes.
-- Encrypted DNS does not get past blocking that reads the site name from the connection (SNI) unless the site supports ECH. The ad blocker has no per-site switch yet.
+- Encrypted DNS does not get past blocking that reads the site name from the connection (SNI) unless the site supports ECH. The ad blocker and tracking protection have no per-site switch yet.
+- With private tabs on (the default), sites you sign in to forget you when the app closes. Turn private tabs off in Settings → Privacy, or use ⋮ → New normal tab, for sites you want to stay signed in to.
+- Tor is not built in. Orbot or Tor VPN can send just this app through Tor with their per-app setting; Claude and translation requests then go through Tor too.
 - Password autofill and the import screens are covered by automated tests down to storage; they have not had much use on real sites.
 
 ## Build
@@ -199,6 +203,8 @@ JAVA_TOOL_OPTIONS=-Djdk.net.unixdomain.tmpdir=<path> -Djava.io.tmpdir=<path>
 | **탭** | 여러 페이지를 열어 두고 목록에서 바꾸거나 닫습니다. 새 창으로 열리는 링크는 새 탭이 됩니다. |
 | **검색** | 기본 검색 엔진은 DuckDuckGo이고, 설정에서 Google, 네이버, Bing, Brave Search로 바꿀 수 있습니다. |
 | **광고 차단** | uBlock Origin이 내장돼 기본으로 켜져 있고, 설정에서 끌 수 있습니다. |
+| **개인정보 보호** | 모두 기본으로 켜져 있고 설정 → 개인정보 보호에서 하나씩 끌 수 있습니다. 새 탭은 사생활 보호 탭(닫으면 방문 기록·쿠키·사이트 데이터를 남기지 않음, ⋮ → 새 일반 탭으로 다른 종류도 열 수 있음), 엄격한 추적 방지(추적기·지문 수집·암호화폐 채굴 스크립트 차단, 사이트마다 쿠키를 따로 보관), 링크의 utm_source·fbclid 같은 추적 꼬리표 제거, HTTPS 전용(지원하지 않는 사이트는 경고 후 열기), Global Privacy Control 신호. 설정에서 방문 기록과 쿠키도 지울 수 있습니다. |
+| **북마크** | 폴더를 열고, 만들고, 이름을 바꾸고, 지울 수 있습니다. 길게 눌러 여러 개를 골라 옮기거나 지우고(되돌리기 가능), 페이지를 저장할 때 폴더를 고릅니다. 시작 화면에 표시하도록 고른 북마크만 그 사이트에서 직접 받은 아이콘으로 시작 화면에 나옵니다. |
 | **암호화 DNS** | 주소 조회를 기본으로 HTTPS(Cloudflare)로 보내 DNS 차단을 지나갑니다. ECH를 지원하는 사이트는 접속할 때 이름도 가려집니다. |
 | **데스크톱 사이트** | 태블릿, 펼친 폴더블, 외부 디스플레이에서는 데스크톱 버전으로, 폰에서는 모바일 버전으로 엽니다. 설정에서 한쪽으로 고정할 수 있습니다. |
 | **번역** | 한국어도 영어도 아닌 페이지는 Anthropic API(Claude Haiku)로 알아서 한국어로 번역합니다. ⋮ → 페이지 번역으로 어느 페이지든 번역할 수 있고, 주소창의 아이콘을 누르면 원문으로 돌아갑니다. 아이콘이 빨간색이면 일부를 번역하지 못한 것이고, 누르면 그 부분만 다시 시도합니다. 설정에서 자동 번역을 끄거나 영어로 번역하게 바꿀 수 있습니다. |
@@ -254,7 +260,9 @@ Chrome 데이터는 **설정 → Chrome에서 가져오기**에서 옮깁니다.
 - 자바스크립트 alert/confirm, `<select>` 드롭다운, 파일 업로드 선택 창이 뜨지 않습니다.
 - 일반 `https://` 주소(앱 링크)로 앱에 돌아가는 로그인은 브라우저에 머뭅니다. 옆 패널 너비 조절은 아직 없습니다.
 - iframe 안의 요소는 Claude가 읽거나 조작하지 못합니다.
-- 암호화 DNS는 접속 과정에서 사이트 이름(SNI)을 읽는 차단은 지나가지 못합니다. 사이트가 ECH를 지원할 때만 예외입니다. 광고 차단을 사이트별로 끄는 기능은 아직 없습니다.
+- 암호화 DNS는 접속 과정에서 사이트 이름(SNI)을 읽는 차단은 지나가지 못합니다. 사이트가 ECH를 지원할 때만 예외입니다. 광고 차단과 추적 방지를 사이트별로 끄는 기능은 아직 없습니다.
+- 사생활 보호 탭이 켜져 있으면(기본값) 로그인한 사이트도 앱을 닫으면 로그아웃됩니다. 로그인을 유지하고 싶은 사이트는 설정 → 개인정보 보호에서 사생활 보호 탭을 끄거나 ⋮ → 새 일반 탭에서 여세요.
+- Tor는 내장되어 있지 않습니다. Orbot이나 Tor VPN의 앱별 설정으로 이 앱만 Tor로 보낼 수 있고, 그러면 Claude와 번역 요청도 Tor를 거칩니다.
 - 비밀번호 자동 입력과 가져오기 화면은 자동 테스트로 저장소까지만 검증했고, 실제 사이트에서의 동작은 충분히 써 보지 못했습니다.
 
 ## 직접 빌드

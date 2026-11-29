@@ -122,6 +122,29 @@ interface Strings {
     val adBlockNote: String
     val encryptedDns: String
     val encryptedDnsNote: String
+    val strictTracking: String
+    val strictTrackingNote: String
+    val stripTracking: String
+    val stripTrackingNote: String
+    val httpsOnly: String
+    val httpsOnlyNote: String
+    val doNotTrack: String
+    val doNotTrackNote: String
+    val privateTabs: String
+    val privateTabsNote: String
+    val newPrivateTab: String
+    val newNormalTab: String
+    val privateTab: String
+    val clearBrowsingData: String
+    val clearBrowsingDataNote: String
+    val clearBrowsingDataQuestion: String
+    val clearBrowsingDataWarning: String
+    val browsingDataCleared: String
+    val httpsOnlyTitle: String
+    /** %s is the site's name. */
+    val httpsOnlyBody: String
+    val httpsOnlyBack: String
+    val httpsOnlyContinue: String
 
     // Update
     val update: String
@@ -158,6 +181,31 @@ interface Strings {
 
     // Bookmarks and passwords
     val noBookmarks: String
+    val newFolder: String
+    val folderName: String
+    val renameFolder: String
+    val deleteFolder: String
+    fun deleteFolderQuestion(name: String): String
+    fun folderHolds(count: Int): String
+    val deleteBookmarksToo: String
+    val keepBookmarks: String
+    val folderNameTaken: String
+    val folderDeleted: String
+    val select: String
+    val selectAll: String
+    fun selectedCount(count: Int): String
+    val moveToFolder: String
+    val move: String
+    fun bookmarksDeleted(count: Int): String
+    val bookmarksMoved: String
+    val emptyFolder: String
+    val showOnStartPage: String
+    val removeFromStartPage: String
+    val editBookmark: String
+    val bookmarkTitle: String
+    val folder: String
+    fun bookmarkCount(count: Int): String
+    val moreActions: String
     val bookmarkDeleted: String
     val undo: String
     val confirmIdentity: String
@@ -265,12 +313,37 @@ object En : Strings {
     override val translateNeedsKey = "Add an API key in Settings to translate"
     override val openInNewTab = "Open in new tab"
     override val copyLink = "Copy link"
-    override val protection = "Protection"
+    override val protection = "Privacy"
     override val adBlock = "Block ads"
     override val adBlockNote = "uBlock Origin blocks ads and trackers"
     override val encryptedDns = "Encrypted DNS"
     override val encryptedDnsNote =
         "Looks up sites over HTTPS through Cloudflare, which gets past DNS blocking. Sites that support ECH also keep their name hidden while connecting."
+    override val strictTracking = "Block trackers"
+    override val strictTrackingNote =
+        "Strict tracking protection blocks trackers, fingerprinting and cryptomining scripts, and keeps each site's cookies to that site"
+    override val stripTracking = "Remove tracking tags from links"
+    override val stripTrackingNote = "Takes tags such as utm_source and fbclid out of addresses before they open"
+    override val httpsOnly = "HTTPS only"
+    override val httpsOnlyNote = "Opens sites over an encrypted connection, and warns before opening one that has none"
+    override val doNotTrack = "Ask sites not to track"
+    override val doNotTrackNote = "Sends sites the Global Privacy Control signal. Private tabs always send it."
+    override val privateTabs = "Private tabs by default"
+    override val privateTabsNote =
+        "New tabs keep no history, cookies or site data once closed. Sites you sign in to forget you when the app closes."
+    override val newPrivateTab = "New private tab"
+    override val newNormalTab = "New normal tab"
+    override val privateTab = "Private tab"
+    override val clearBrowsingData = "Clear history and cookies"
+    override val clearBrowsingDataNote = "Clears cookies, site data and caches kept by normal tabs, and every tab's history"
+    override val clearBrowsingDataQuestion = "Clear history and cookies?"
+    override val clearBrowsingDataWarning = "You will be signed out of sites. Saved passwords and bookmarks stay."
+    override val browsingDataCleared = "History and cookies cleared"
+    override val httpsOnlyTitle = "This site has no secure connection"
+    override val httpsOnlyBody =
+        "%s cannot be opened over HTTPS. If you open it anyway, others on the same network can see or change what you send and receive."
+    override val httpsOnlyBack = "Go back"
+    override val httpsOnlyContinue = "Open anyway"
 
     override val update = "Update"
     override val checkForUpdates = "Check for updates"
@@ -307,6 +380,31 @@ object En : Strings {
         "Imported $added ${if (added == 1) "password" else "passwords"}" + if (skipped > 0) " ($skipped skipped)" else ""
 
     override val noBookmarks = "No bookmarks"
+    override val newFolder = "New folder"
+    override val folderName = "Folder name"
+    override val renameFolder = "Rename folder"
+    override val deleteFolder = "Delete folder"
+    override fun deleteFolderQuestion(name: String) = "Delete “$name”?"
+    override fun folderHolds(count: Int) = if (count == 1) "It holds 1 bookmark." else "It holds $count bookmarks."
+    override val deleteBookmarksToo = "Delete bookmarks too"
+    override val keepBookmarks = "Keep bookmarks"
+    override val folderNameTaken = "A folder with that name is already here"
+    override val folderDeleted = "Folder deleted"
+    override val select = "Select"
+    override val selectAll = "Select all"
+    override fun selectedCount(count: Int) = "$count selected"
+    override val moveToFolder = "Move to folder"
+    override val move = "Move"
+    override fun bookmarksDeleted(count: Int) = if (count == 1) "Bookmark deleted" else "$count bookmarks deleted"
+    override val bookmarksMoved = "Moved"
+    override val emptyFolder = "This folder is empty"
+    override val showOnStartPage = "Show on start page"
+    override val removeFromStartPage = "Remove from start page"
+    override val editBookmark = "Edit bookmark"
+    override val bookmarkTitle = "Name"
+    override val folder = "Folder"
+    override fun bookmarkCount(count: Int) = if (count == 1) "1 bookmark" else "$count bookmarks"
+    override val moreActions = "More"
     override val bookmarkDeleted = "Bookmark deleted"
     override val undo = "Undo"
     override val confirmIdentity = "Confirm it's you with your screen lock."
@@ -414,12 +512,37 @@ object Ko : Strings {
     override val translateNeedsKey = "번역하려면 설정에서 API 키를 넣어 주세요"
     override val openInNewTab = "새 탭에서 열기"
     override val copyLink = "링크 복사"
-    override val protection = "보호"
+    override val protection = "개인정보 보호"
     override val adBlock = "광고 차단"
     override val adBlockNote = "uBlock Origin으로 광고와 추적기를 막습니다"
     override val encryptedDns = "암호화 DNS"
     override val encryptedDnsNote =
         "Cloudflare를 거쳐 HTTPS로 주소를 조회해 DNS 차단을 지나갑니다. ECH를 지원하는 사이트는 접속할 때 이름도 가려집니다."
+    override val strictTracking = "추적기 차단"
+    override val strictTrackingNote =
+        "엄격한 추적 방지로 추적기, 지문 수집, 암호화폐 채굴 스크립트를 막고, 사이트마다 쿠키를 따로 보관합니다"
+    override val stripTracking = "링크 추적 꼬리표 제거"
+    override val stripTrackingNote = "주소에 붙은 utm_source, fbclid 같은 값을 지우고 엽니다"
+    override val httpsOnly = "HTTPS 전용"
+    override val httpsOnlyNote = "암호화된 연결로 열고, 암호화를 지원하지 않는 사이트는 경고한 뒤에 엽니다"
+    override val doNotTrack = "추적 거부 신호 보내기"
+    override val doNotTrackNote = "사이트에 Global Privacy Control 신호를 보냅니다. 사생활 보호 탭은 항상 보냅니다."
+    override val privateTabs = "사생활 보호 탭을 기본으로"
+    override val privateTabsNote =
+        "새 탭은 닫으면 방문 기록, 쿠키, 사이트 데이터를 남기지 않습니다. 로그인한 사이트도 앱을 닫으면 다시 로그인해야 합니다."
+    override val newPrivateTab = "새 사생활 보호 탭"
+    override val newNormalTab = "새 일반 탭"
+    override val privateTab = "사생활 보호 탭"
+    override val clearBrowsingData = "방문 기록과 쿠키 지우기"
+    override val clearBrowsingDataNote = "일반 탭이 남긴 쿠키, 사이트 데이터, 캐시와 모든 탭의 방문 기록을 지웁니다"
+    override val clearBrowsingDataQuestion = "방문 기록과 쿠키를 지울까요?"
+    override val clearBrowsingDataWarning = "로그인한 사이트에서 로그아웃됩니다. 저장한 비밀번호와 북마크는 그대로입니다."
+    override val browsingDataCleared = "방문 기록과 쿠키를 지웠습니다"
+    override val httpsOnlyTitle = "암호화된 연결을 지원하지 않는 사이트입니다"
+    override val httpsOnlyBody =
+        "%s은(는) HTTPS로 열 수 없습니다. 그래도 열면 같은 네트워크에 있는 다른 사람이 주고받는 내용을 보거나 바꿀 수 있습니다."
+    override val httpsOnlyBack = "돌아가기"
+    override val httpsOnlyContinue = "그래도 열기"
 
     override val update = "업데이트"
     override val checkForUpdates = "업데이트 확인"
@@ -455,6 +578,31 @@ object Ko : Strings {
         "비밀번호 ${added}개를 가져왔어요" + if (skipped > 0) " (${skipped}개 건너뜀)" else ""
 
     override val noBookmarks = "북마크가 없어요"
+    override val newFolder = "새 폴더"
+    override val folderName = "폴더 이름"
+    override val renameFolder = "폴더 이름 바꾸기"
+    override val deleteFolder = "폴더 삭제"
+    override fun deleteFolderQuestion(name: String) = "‘$name’ 폴더를 삭제할까요?"
+    override fun folderHolds(count: Int) = "안에 북마크 ${count}개가 있습니다."
+    override val deleteBookmarksToo = "북마크도 삭제"
+    override val keepBookmarks = "북마크는 남기기"
+    override val folderNameTaken = "이곳에 같은 이름의 폴더가 이미 있습니다"
+    override val folderDeleted = "폴더를 삭제했습니다"
+    override val select = "선택"
+    override val selectAll = "모두 선택"
+    override fun selectedCount(count: Int) = "${count}개 선택됨"
+    override val moveToFolder = "폴더로 옮기기"
+    override val move = "옮기기"
+    override fun bookmarksDeleted(count: Int) = "북마크 ${count}개를 삭제했습니다"
+    override val bookmarksMoved = "옮겼습니다"
+    override val emptyFolder = "이 폴더는 비어 있습니다"
+    override val showOnStartPage = "시작 화면에 표시"
+    override val removeFromStartPage = "시작 화면에서 빼기"
+    override val editBookmark = "북마크 수정"
+    override val bookmarkTitle = "이름"
+    override val folder = "폴더"
+    override fun bookmarkCount(count: Int) = "북마크 ${count}개"
+    override val moreActions = "더보기"
     override val bookmarkDeleted = "북마크를 삭제했어요"
     override val undo = "실행 취소"
     override val confirmIdentity = "화면 잠금으로 본인 확인을 해 주세요."
