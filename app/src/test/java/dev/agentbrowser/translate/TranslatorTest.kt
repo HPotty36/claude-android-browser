@@ -10,7 +10,7 @@ import org.junit.Test
 class TranslatorTest {
     private class FakePage(val items: List<TextItem>) : TranslatablePage {
         val applied = mutableMapOf<Int, String>()
-        override suspend fun collect(): List<TextItem> = items
+        override suspend fun collect(maxChars: Int): List<TextItem> = items
         override suspend fun apply(items: List<TextItem>) { items.forEach { applied[it.id] = it.text } }
         override suspend fun restore() = applied.clear()
     }
@@ -68,7 +68,7 @@ class TranslatorTest {
         val seen = mutableListOf<Pair<Int, Int>>()
         Translator(FakeClient(), maxChunkChars = 5, parallel = 1)
             .translate(FakePage(items("one", "two", "three")), TranslateTarget.KOREAN) { done, total -> seen += done to total }
-        assertEquals(listOf(1 to 3, 2 to 3, 3 to 3), seen)
+        assertEquals(listOf(0 to 3, 1 to 3, 2 to 3, 3 to 3), seen)
     }
 
     @Test fun aPageWithNothingToTranslateAsksNothing() = runBlocking {
@@ -86,7 +86,49 @@ class TranslatorTest {
         }
         assertEquals(listOf("하나", "둘"), client.translate(listOf("one", "two \"q\""), TranslateTarget.KOREAN))
         assertTrue(sent.single().first.contains("Korean"))
-        assertEquals("""["one","two \"q\""]""", sent.single().second)
+        assertTrue(sent.single().second, sent.single().second.endsWith("""["one","two \"q\""]"""))
+        assertTrue(sent.single().second, sent.single().second.contains("Korean"))
+    }
+
+    // A model sometimes hands a Japanese headline back as it came. Asked again, plainly, it translates it.
+    @Test fun textHandedBackUntranslatedIsAskedForAgain() = runBlocking {
+        val sent = mutableListOf<String>()
+        val client = ClaudeTranslationClient { _, user ->
+            sent += user
+            if (sent.size == 1) """["【楽天】前田健太が母校に思い","캡션"]""" else """["【라쿠텐】마에다 겐타, 모교를 생각하다"]"""
+        }
+        val result = client.translate(listOf("【楽天】前田健太が母校に思い", "キャプション"), TranslateTarget.KOREAN)
+        assertEquals(listOf("【라쿠텐】마에다 겐타, 모교를 생각하다", "캡션"), result)
+        assertEquals(2, sent.size)
+        assertTrue(sent[1], sent[1].endsWith("""["【楽天】前田健太が母校に思い"]"""))
+    }
+
+    @Test fun textThatCameBackTranslatedIsNotAskedAgain() = runBlocking {
+        var calls = 0
+        val client = ClaudeTranslationClient { _, _ -> calls++; """["모교"]""" }
+        client.translate(listOf("母校"), TranslateTarget.KOREAN)
+        assertEquals(1, calls)
+    }
+
+    // Names written in Latin letters stay as they are on a Korean page; that is not a translation left undone.
+    @Test fun aNameInLatinLettersMayComeBackAsItIs() = runBlocking {
+        var calls = 0
+        val client = ClaudeTranslationClient { _, _ -> calls++; """["Yahoo! JAPAN"]""" }
+        assertEquals(listOf("Yahoo! JAPAN"), client.translate(listOf("Yahoo! JAPAN"), TranslateTarget.KOREAN))
+        assertEquals(1, calls)
+    }
+
+    @Test fun textStillUntranslatedWhenAskedAgainIsLeftAsItCame() = runBlocking {
+        var calls = 0
+        val client = ClaudeTranslationClient { _, _ -> calls++; """["前田健太"]""" }
+        assertEquals(listOf("前田健太"), client.translate(listOf("前田健太"), TranslateTarget.KOREAN))
+        assertEquals(2, calls)
+    }
+
+    @Test fun japaneseHandedBackToAnEnglishReaderIsAskedForAgain() = runBlocking {
+        var calls = 0
+        val client = ClaudeTranslationClient { _, _ -> calls++; if (calls == 1) """["母校"]""" else """["alma mater"]""" }
+        assertEquals(listOf("alma mater"), client.translate(listOf("母校"), TranslateTarget.ENGLISH))
     }
 
     @Test(expected = UnreadableTranslation::class)
@@ -193,6 +235,51 @@ class TranslatorTest {
         val result = Translator(client).translate(page, TranslateTarget.KOREAN)
         assertEquals(1, client.calls.size)
         assertEquals(TranslationResult(translated = 0, total = 4), result)
+    }
+
+    // The API turns requests away for a moment when it is busy, and a phone's connection drops now and then.
+    @Test fun aBusyApiIsAskedAgain() = runBlocking {
+        var busy = 1
+        val client = PickyClient(reads = { busy-- <= 0 }, error = { ClaudeError.Api(529, "Overloaded") })
+        val page = FakePage(items("a", "b"))
+        val result = Translator(client, retryDelaysMs = listOf(0, 0)).translate(page, TranslateTarget.KOREAN)
+        assertEquals(mapOf(1 to "A", 2 to "B"), page.applied)
+        assertEquals(TranslationResult(translated = 2, total = 2), result)
+        assertEquals(2, client.calls.size)
+    }
+
+    @Test fun aDroppedConnectionIsAskedAgain() = runBlocking {
+        var dropped = 1
+        val client = PickyClient(reads = { dropped-- <= 0 }, error = { ClaudeError.Network() })
+        val page = FakePage(items("a"))
+        Translator(client, retryDelaysMs = listOf(0, 0)).translate(page, TranslateTarget.KOREAN)
+        assertEquals(mapOf(1 to "A"), page.applied)
+    }
+
+    @Test fun anApiThatStaysBusyIsAskedTwiceMoreAndThenLeft() = runBlocking {
+        val client = PickyClient(reads = { false }, error = { ClaudeError.Api(429, "rate limited") })
+        val result = Translator(client, retryDelaysMs = listOf(0, 0)).translate(FakePage(items("a")), TranslateTarget.KOREAN)
+        assertEquals(3, client.calls.size)
+        assertEquals(TranslationResult(translated = 0, total = 1), result)
+    }
+
+    @Test fun aRefusedKeyIsNotAskedAgain() = runBlocking {
+        val client = PickyClient(reads = { false }, error = { ClaudeError.Auth() })
+        Translator(client, retryDelaysMs = listOf(0, 0)).translate(FakePage(items("a")), TranslateTarget.KOREAN)
+        assertEquals(1, client.calls.size)
+    }
+
+    // What the user is looking at comes back first, in a small request that is answered quickly.
+    @Test fun aSmallerFirstRequestIsCutFromTheLimit() {
+        val chunks = chunkItems(items("aa", "bb", "cc", "dd"), maxChars = 6, firstMaxChars = 2)
+        assertEquals(listOf(listOf(1), listOf(2, 3, 4)), chunks.map { chunk -> chunk.map { it.id } })
+    }
+
+    @Test fun textOnScreenGoesFirst() = runBlocking {
+        val page = FakePage(listOf(TextItem(1, "far one"), TextItem(2, "top", onScreen = true), TextItem(3, "far two")))
+        val client = FakeClient()
+        Translator(client, maxChunkChars = 100, firstChunkChars = 5, parallel = 1).translate(page, TranslateTarget.KOREAN)
+        assertEquals(listOf(listOf("top"), listOf("far one", "far two")), client.calls.map { it.first })
     }
 
     // What the address bar shows once a translation run ends.

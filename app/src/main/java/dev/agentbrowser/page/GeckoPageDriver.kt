@@ -4,6 +4,9 @@ import android.graphics.Bitmap
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
@@ -57,8 +60,16 @@ class GeckoPageDriver(
 
     override fun onPortMessage(message: Any, port: WebExtension.Port) {
         val json = message as? JSONObject ?: return
+        if (json.optString("event") == "untranslated") {
+            if (this.port.value === port) untranslated.tryEmit(Unit)
+            return
+        }
         pending.remove(json.optInt("id"))?.reply?.complete(json.optJSONObject("result") ?: JSONObject())
     }
+
+    // The page says so at most once per pause in its changes; one waiting is enough to act on.
+    private val untranslated = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
+    override val changes: Flow<Unit> = untranslated
 
     private sealed interface Reply {
         data class Result(val json: JSONObject) : Reply
@@ -150,12 +161,13 @@ class GeckoPageDriver(
         return PageLanguage(json.optString("lang"), json.optString("sample"), json.optBoolean("hasPasswordField"))
     }
 
-    override suspend fun collect(): List<TextItem> {
-        val items = (call("collect") as? Reply.Result)?.json?.optJSONArray("items") ?: return emptyList()
+    override suspend fun collect(maxChars: Int): List<TextItem> {
+        val reply = call("collect", JSONObject().put("maxChars", maxChars)) as? Reply.Result
+        val items = reply?.json?.optJSONArray("items") ?: return emptyList()
         return (0 until items.length()).mapNotNull { index ->
             val item = items.optJSONObject(index) ?: return@mapNotNull null
             val id = item.optInt("id")
-            TextItem(id, item.optString("text"), item.optInt("block", -id))
+            TextItem(id, item.optString("text"), item.optInt("block", -id), item.optBoolean("onScreen"))
         }
     }
 
@@ -167,6 +179,10 @@ class GeckoPageDriver(
 
     override suspend fun restore() {
         call("restore")
+    }
+
+    override suspend fun awaitQuiet() {
+        call("quiet", timeoutMs = 4_000)
     }
 
     /** Gives a navigation started by the last action a moment to begin, so the next read sees the new page. */

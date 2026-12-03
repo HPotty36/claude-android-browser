@@ -110,6 +110,8 @@ interface Strings {
     val translatePage: String
     val showOriginal: String
     val cancelTranslation: String
+    /** Where a translation stands: [done] of [total] requests back, both 0 while the page is being read. */
+    fun translating(done: Int, total: Int): String
     val translatedTapForOriginal: String
     val translationFailed: String
     val partlyTranslated: String
@@ -306,6 +308,8 @@ object En : Strings {
     override val translatePage = "Translate page"
     override val showOriginal = "Show original"
     override val cancelTranslation = "Cancel translation"
+    override fun translating(done: Int, total: Int) =
+        if (total == 0) "Translating…" else "Translating… ${done * 100 / total}%"
     override val translatedTapForOriginal = "Translated. Show original"
     override val translationFailed = "Translation failed. Try again"
     override val partlyTranslated = "Some text could not be translated. Try again"
@@ -505,6 +509,8 @@ object Ko : Strings {
     override val translatePage = "페이지 번역"
     override val showOriginal = "원문 보기"
     override val cancelTranslation = "번역 취소"
+    override fun translating(done: Int, total: Int) =
+        if (total == 0) "번역하는 중…" else "번역하는 중… ${done * 100 / total}%"
     override val translatedTapForOriginal = "번역됨. 원문 보기"
     override val translationFailed = "번역하지 못했습니다. 다시 시도"
     override val partlyTranslated = "일부를 번역하지 못했습니다. 다시 시도"

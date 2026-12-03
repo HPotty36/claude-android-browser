@@ -58,7 +58,11 @@ class CollectSpeedTest {
         server.shutdown()
     }
 
+    // The app reads a page once it has finished loading and stopped redrawing itself; so does the test, which
+    // measures the reading and not the loading.
     @Test fun aLargePageIsReadQuickly() = runBlocking {
+        withTimeout(30_000) { while (controller.progress.value != 100) delay(200) }
+        controller.current.value.driver.awaitQuiet()
         val start = SystemClock.elapsedRealtime()
         val items = controller.current.value.driver.collect()
         val took = SystemClock.elapsedRealtime() - start

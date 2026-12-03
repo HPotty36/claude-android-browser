@@ -556,10 +556,47 @@ private fun CommandBar(
                     )
                     when (translation) {
                         TranslationState.Off -> Unit
-                        is TranslationState.Working -> IconButton(onClick = onShowOriginal) {
-                            Box(contentAlignment = Alignment.Center) {
-                                CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.dp, color = colors.primary)
-                                Icon(Icons.Outlined.Translate, contentDescription = s.cancelTranslation, tint = colors.primary, modifier = Modifier.size(16.dp))
+                        // A tap shows how far it has got, with a way to stop; it does not stop it by itself.
+                        is TranslationState.Working -> Box {
+                            var progressOpen by remember { mutableStateOf(false) }
+                            val status = s.translating(translation.done, translation.total)
+                            IconButton(onClick = { progressOpen = true }) {
+                                Box(contentAlignment = Alignment.Center) {
+                                    if (translation.done == 0) {
+                                        CircularProgressIndicator(Modifier.size(28.dp), strokeWidth = 2.dp, color = colors.primary)
+                                    } else {
+                                        CircularProgressIndicator(
+                                            progress = { translation.done.toFloat() / translation.total },
+                                            modifier = Modifier.size(28.dp),
+                                            strokeWidth = 2.dp,
+                                            color = colors.primary,
+                                            trackColor = colors.outlineVariant,
+                                        )
+                                    }
+                                    Icon(Icons.Outlined.Translate, contentDescription = status, tint = colors.primary, modifier = Modifier.size(16.dp))
+                                }
+                            }
+                            DropdownMenu(
+                                expanded = progressOpen,
+                                onDismissRequest = { progressOpen = false },
+                                containerColor = colors.surfaceContainerHigh,
+                                shape = RoundedCornerShape(20.dp),
+                                border = BorderStroke(1.dp, colors.outlineVariant),
+                            ) {
+                                DropdownMenuItem(
+                                    text = { Text(status, color = colors.onSurfaceVariant) },
+                                    leadingIcon = { Icon(Icons.Outlined.Translate, contentDescription = null, tint = colors.primary) },
+                                    enabled = false,
+                                    onClick = {},
+                                )
+                                DropdownMenuItem(
+                                    text = { Text(s.cancelTranslation) },
+                                    leadingIcon = { Icon(Icons.Filled.Close, contentDescription = null) },
+                                    onClick = {
+                                        progressOpen = false
+                                        onShowOriginal()
+                                    },
+                                )
                             }
                         }
                         TranslationState.Translated -> IconButton(onClick = onShowOriginal) {

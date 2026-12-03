@@ -3,6 +3,8 @@ package dev.agentbrowser.translate
 import dev.agentbrowser.browser.Tab
 import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
 
 /** Where a tab's translation stands. */
@@ -38,21 +40,39 @@ class PageTranslations(
     /** A page finished loading. Translates it if it is in a language the user is not expected to read. */
     fun onPageLoaded(tab: Tab) {
         if (!automatic() || !hasKey() || tab.translation.value != TranslationState.Off) return
-        tab.translationJob?.cancel()
-        tab.translationJob = scope.launch {
-            val page = tab.driver.pageLanguage() ?: return@launch
+        start(tab) {
+            val page = tab.driver.pageLanguage()
             // A sign-in page is left alone: nothing on it is sent anywhere unless the user asks.
-            if (page.hasPasswordField) return@launch
-            if (translatesByItself(detectLanguage(page.lang, page.sample))) run(tab)
+            page != null && !page.hasPasswordField && translatesByItself(detectLanguage(page.lang, page.sample))
         }
     }
 
     /** Translates the tab's page now. False when there is no API key to do it with. */
     fun translate(tab: Tab): Boolean {
         if (!hasKey()) return false
-        tab.translationJob?.cancel()
-        tab.translationJob = scope.launch { run(tab) }
+        start(tab) { true }
         return true
+    }
+
+    /**
+     * Translates the tab's page if [wanted], then goes on translating what the page draws later (a header that
+     * appears after loading, a paragraph a script draws again, comments loaded further down) while it is shown
+     * translated. The job ends with the page: a new page, the original shown again, or the tab closed.
+     */
+    private fun start(tab: Tab, wanted: suspend () -> Boolean) {
+        tab.translationJob?.cancel()
+        tab.translationJob = scope.launch {
+            if (!wanted()) return@launch
+            val changes = Channel<Unit>(Channel.CONFLATED)
+            // Listening starts before the page is read, so text drawn while the first requests are out is not missed.
+            val listening = launch(start = CoroutineStart.UNDISPATCHED) { tab.driver.changes.collect { changes.trySend(Unit) } }
+            try {
+                run(tab)
+                translator.follow(tab.driver, target, changes, { tab.translation.value }, tab::setTranslation)
+            } finally {
+                listening.cancel()
+            }
+        }
     }
 
     fun showOriginal(tab: Tab) {
@@ -67,6 +87,8 @@ class PageTranslations(
         val before = tab.translation.value
         tab.setTranslation(TranslationState.Working(0, 0))
         val state = try {
+            // Text read while the page is still redrawing itself would be translated for nothing.
+            tab.driver.awaitQuiet()
             val result = translator.translate(tab.driver, target()) { done, total ->
                 tab.setTranslation(TranslationState.Working(done, total))
             }

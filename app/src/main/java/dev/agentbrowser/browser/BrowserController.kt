@@ -443,6 +443,7 @@ class BrowserController(
         val next = currentAfterClose(_tabs.value.map { it.id }, _current.value.id, id)
         _tabs.value = _tabs.value - closing
         if (next == null) newTab() else select(next)
+        closing.forgetTranslation()
         closing.session.close()
     }
 

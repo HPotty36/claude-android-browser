@@ -17,8 +17,11 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 
 const val DEFAULT_MODEL = "claude-sonnet-5-5"
-/** Pages are translated with the fast model whatever the chat uses: it is a lot of text and little thinking. */
-const val TRANSLATION_MODEL = "claude-haiku-5-5"
+/**
+ * Pages are translated with Sonnet whatever the chat uses. Haiku is faster, but given a list of Japanese news
+ * headlines it often hands them back untranslated; only the text near the screen is sent, which keeps the cost down.
+ */
+const val TRANSLATION_MODEL = "claude-sonnet-5-5"
 /** Model ID to the name shown in settings. */
 val KNOWN_MODELS = listOf(
     "claude-sonnet-5-5" to "Sonnet 5.5",
