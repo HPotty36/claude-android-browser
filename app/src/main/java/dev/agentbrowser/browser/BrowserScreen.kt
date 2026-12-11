@@ -75,6 +75,11 @@ import androidx.compose.material3.TextButton
 import android.view.View
 import android.widget.Toast
 import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.exclude
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.VerticalDivider
@@ -310,10 +315,13 @@ fun BrowserScreen(
         }
     }
     val suggestions = if (onStartPage) emptyList() else listOf(s.suggestSummary, s.suggestPrice)
-    // The bar's height, measured, so whatever it floats over can keep clear of it.
+    // The page runs down behind the navigation bar; what sits at the bottom keeps clear of it. With the keyboard
+    // up, the screen already ends above it.
+    val navInset = WindowInsets.navigationBars.exclude(WindowInsets.ime).asPaddingValues().calculateBottomPadding()
+    // The bar's height with the navigation bar under it, measured, so whatever it floats over can keep clear of it.
     var barPx by remember { mutableIntStateOf(0) }
     val bar = @Composable {
-        Box(Modifier.onSizeChanged { barPx = it.height }) {
+        Box(Modifier.onSizeChanged { barPx = it.height }.padding(bottom = navInset)) {
             CommandBar(
                 controller = controller,
                 searchUrl = searchUrl,
@@ -339,23 +347,23 @@ fun BrowserScreen(
         // A wide window (a monitor, a tablet, a phone on its side) keeps the page whole and puts Claude beside it.
         val side = panelBeside(maxWidth.value, maxHeight.value) && chatOpen && !chatExpanded
         val sideWidth = sidePanelWidth(maxWidth.value).dp
-        // Where the page column is wider than the bar, the bar floats over the page instead of taking a strip
-        // of its own, so nothing but the bar sits beside it.
-        val columnWidth = if (side) maxWidth - sideWidth else maxWidth
-        val floatBar = !fullChat && columnWidth > BAR_MAX_DP.dp
+        // The bar floats over the page instead of taking a strip of its own, on a phone as on a wide window, so
+        // the page fills the screen round it and under the navigation bar.
+        val floatBar = !fullChat
         val barHeight = with(LocalDensity.current) { barPx.toDp() }
         val bottomPanel = chatOpen && !side
         val strip = agentRunning && !chatOpen
         // The lowest thing in the column makes room for a floating bar; when that is the page, the page is told.
         val pageAtFoot = !bottomPanel && !strip && pendingConfirm == null
         val pageUnderBar = if (floatBar && pageAtFoot) barPx else 0
-        LaunchedEffect(pageView, pageUnderBar) {
+        // Told again whenever the view is handed another tab, so that tab's page also knows the bar is there.
+        LaunchedEffect(pageView, pageUnderBar, tab.session) {
             pageView?.let { view ->
                 view.setDynamicToolbarMaxHeight(pageUnderBar)
                 view.setVerticalClipping(0)
             }
         }
-        val footInset = if (floatBar) barHeight else 0.dp
+        val footInset = if (floatBar) barHeight else navInset
         Row(Modifier.fillMaxSize()) {
             Box(Modifier.weight(1f).fillMaxHeight()) {
             Column(Modifier.fillMaxSize()) {
@@ -415,13 +423,12 @@ fun BrowserScreen(
                         RunningStrip(onOpen = { chatOpen = true }, onStop = chat::stop, modifier = Modifier.padding(bottom = footInset))
                     }
                 }
-                if (!fullChat && !floatBar) bar()
             }
             if (floatBar) Box(Modifier.align(Alignment.BottomCenter)) { bar() }
             }
             if (side) {
                 VerticalDivider(color = colors.outlineVariant)
-                panel(Modifier.width(sideWidth).fillMaxHeight(), false, suggestions, 0.dp)
+                panel(Modifier.width(sideWidth).fillMaxHeight(), false, suggestions, navInset)
             }
         }
     }

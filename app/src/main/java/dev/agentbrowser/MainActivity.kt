@@ -16,6 +16,12 @@ import androidx.activity.enableEdgeToEdge
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.ime
+import androidx.compose.foundation.layout.only
+import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.runtime.CompositionLocalProvider
@@ -78,7 +84,16 @@ class MainActivity : ComponentActivity() {
               CompositionLocalProvider(LocalStrings provides strings) {
                 // The surface fills the window so the system bars take the chrome's colour.
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
-                    Box(Modifier.safeDrawingPadding()) {
+                    // The browser draws its page down to the bottom edge, behind the navigation bar, and keeps its
+                    // own bar clear of it; the other screens keep clear of the system bars as a whole.
+                    val insets = if (screen in setOf("settings", "passwords", "bookmarks")) {
+                        Modifier.safeDrawingPadding()
+                    } else {
+                        Modifier
+                            .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
+                            .windowInsetsPadding(WindowInsets.ime)
+                    }
+                    Box(insets) {
                         when (screen) {
                             "settings" -> {
                                 BackHandler { screen = "browser" }
