@@ -62,6 +62,24 @@ class AgentLoopTest {
         assertEquals(AgentEvent.Done, events.last())
     }
 
+    @Test fun savingAVideoNamesTheFile() = runTest(UnconfinedTestDispatcher()) {
+        val client = FakeClaudeClient({ toolUse("t1", "save_video", "{}") }, { text("저장했습니다.") })
+        val loop = loop(client, driver, videoSaver = { "who-123.mp4" })
+        val events = collect(loop)
+        loop.run("이 영상 받아 줘")
+        val result = lastResult(client.calls[1])
+        assertFalse(result.isError)
+        assertTrue((result.content.single() as Block.Text).text.contains("who-123.mp4"))
+        assertTrue(AgentEvent.Action("이 페이지의 영상 저장") in events)
+    }
+
+    @Test fun savingAVideoWhereThereIsNoneIsAnError() = runTest(UnconfinedTestDispatcher()) {
+        val client = FakeClaudeClient({ toolUse("t1", "save_video", "{}") }, { text("영상이 없습니다.") })
+        val loop = loop(client, driver, videoSaver = { null })
+        loop.run("이 영상 받아 줘")
+        assertTrue(lastResult(client.calls[1]).isError)
+    }
+
     @Test fun riskyClickWaitsForConfirmAndRuns() = runTest(UnconfinedTestDispatcher()) {
         driver.labels[1] = "결제하기"
         val client = FakeClaudeClient({ toolUse("tu_1", "click", """{"ref":1}""") }, { text("끝") })

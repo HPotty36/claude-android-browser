@@ -1,0 +1,17 @@
+{
+  "manifest_version": 2,
+  "name": "X video finder",
+  "version": "1.1",
+  "browser_specific_settings": { "gecko": { "id": "xmedia@agentbrowser" } },
+  "background": { "scripts": ["background.js"] },
+  "permissions": [
+    "nativeMessaging",
+    "geckoViewAddons",
+    "webRequest",
+    "webRequestBlocking",
+    "*://x.com/*",
+    "*://*.x.com/*",
+    "*://twitter.com/*",
+    "*://*.twitter.com/*"
+  ]
+}

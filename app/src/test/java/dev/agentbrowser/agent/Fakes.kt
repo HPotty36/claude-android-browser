@@ -59,5 +59,5 @@ internal class FakePageDriver : PageDriver {
 
 
 /** The loop under test, describing its actions in Korean so assertions can name them. */
-internal fun loop(client: ClaudeClient, driver: PageDriver, maxSteps: Int = 25) =
-    AgentLoop(client, driver, maxSteps) { dev.agentbrowser.ui.Ko }
+internal fun loop(client: ClaudeClient, driver: PageDriver, maxSteps: Int = 25, videoSaver: VideoSaver? = null) =
+    AgentLoop(client, driver, maxSteps, videoSaver) { dev.agentbrowser.ui.Ko }

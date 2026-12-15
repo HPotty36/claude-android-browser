@@ -16,6 +16,11 @@ import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.jsonPrimitive
 
+/** Saves the video on the current page. Returns the saved file's name, or null when the page has no video it knows of. */
+fun interface VideoSaver {
+    suspend fun save(): String?
+}
+
 sealed interface AgentEvent {
     data class AssistantText(val text: String) : AgentEvent
     data class Action(val description: String) : AgentEvent
@@ -33,6 +38,8 @@ class AgentLoop(
     private val client: ClaudeClient,
     private val driver: PageDriver,
     private val maxSteps: Int = 25,
+    /** Saves the video of the post the current page shows; null where there is nothing to save with. */
+    private val videoSaver: VideoSaver? = null,
     /** The language of what the user sees: action descriptions and failure notices. */
     private val strings: () -> Strings = { En },
 ) {
@@ -183,6 +190,15 @@ class AgentLoop(
                 val jpeg = driver.screenshot()
                 if (jpeg == null) ok(use, "A page showing a password field cannot be captured.")
                 else Block.ToolResult(use.id, listOf(Block.Image(jpeg)))
+            }
+            "save_video" -> {
+                _events.emit(AgentEvent.Action(strings().actionSaveVideo))
+                val saved = videoSaver?.save()
+                if (saved == null) {
+                    error(use, "No video is known for this page. Open the post's own page on x.com, wait for it to load, then try again.")
+                } else {
+                    ok(use, "Saving $saved to the phone's Download/AgenticBrowser folder.")
+                }
             }
             else -> error(use, "Unknown tool: ${use.name}")
         }

@@ -27,6 +27,14 @@ import dev.agentbrowser.browser.KeyShortcut
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.launch
+import dev.agentbrowser.download.Downloads
+import dev.agentbrowser.download.bareMimeType
+import dev.agentbrowser.download.downloadFileName
+import dev.agentbrowser.x.XVideos
+import dev.agentbrowser.x.xFileName
+import dev.agentbrowser.x.xPostRef
+import kotlinx.coroutines.Dispatchers
+import okhttp3.OkHttpClient
 
 class App : Application() {
     val scope = MainScope()
@@ -52,6 +60,21 @@ class App : Application() {
             controller.promptDelegate = loginPrompts
             controller.strings = settings::strings
             controller.onPageLoaded = { tab -> translations.onPageLoaded(tab) }
+            // Reading one of X's answers can take a moment; the engine's thread does not wait for it.
+            controller.onXAnswer = { body, page -> scope.launch(Dispatchers.Default) { xVideos.take(body, page) } }
+            controller.onDownload = { response ->
+                fun header(name: String) = response.headers.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
+                val body = response.body
+                if (body != null) {
+                    val type = header("Content-Type")
+                    downloads.save(
+                        name = downloadFileName(header("Content-Disposition"), response.uri, type),
+                        mime = bareMimeType(type),
+                        length = header("Content-Length")?.toLongOrNull(),
+                        body = body,
+                    )
+                }
+            }
             scope.launch { settings.adBlock.collect(controller::setAdBlock) }
             scope.launch { settings.encryptedDns.collect(controller::setEncryptedDns) }
             scope.launch { settings.privacy.collect(controller::setPrivacy) }
@@ -77,6 +100,22 @@ class App : Application() {
         )
     }
 
+    val downloads: Downloads by lazy { Downloads(this, OkHttpClient(), scope, settings::strings) }
+
+    /** The videos of the X posts the open pages have been sent. */
+    val xVideos = XVideos()
+
+    /** Saves the video the current page's post has, at its best quality; null when the page has none known. */
+    private suspend fun saveCurrentVideo(): String? {
+        val url = browser.url.value
+        val post = xVideos.postAt(url) ?: return null
+        // An address that points at the second of several videos saves that one.
+        val index = ((xPostRef(url)?.video ?: 1) - 1).coerceIn(0, post.videos.lastIndex)
+        val name = xFileName(post, index, post.videos.size)
+        downloads.fetch(post.videos[index].best.url, name, "video/mp4")
+        return name
+    }
+
     /** Hardware keyboard shortcuts, from the activity that sees the keys to the screen that acts on them. */
     val shortcuts = MutableSharedFlow<KeyShortcut>(extraBufferCapacity = 8)
 
@@ -94,6 +133,7 @@ class App : Application() {
 
     val chat: ChatViewModel by lazy {
         val client = HttpClaudeClient(settings::apiKeyBlocking, settings::modelBlocking)
-        ChatViewModel(AgentLoop(client, browser.pageDriver, strings = settings::strings), scope, settings::strings)
+        val loop = AgentLoop(client, browser.pageDriver, videoSaver = ::saveCurrentVideo, strings = settings::strings)
+        ChatViewModel(loop, scope, settings::strings)
     }
 }

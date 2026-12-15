@@ -48,6 +48,10 @@ On a desktop you can hand browser work to Claude. On a phone there has been no g
 | **Desktop site** | Tablets, unfolded foldables and external displays get the desktop version of pages; phones get the mobile one. Settings can force either. |
 | **Translation** | Pages that are in neither Korean nor English are translated into Korean by themselves, through the Anthropic API (Claude Sonnet). What is on screen comes first, within seconds; the rest of the page is translated as you scroll towards it, and text the page adds or redraws later (a header that appears late, comments that load) is translated as it appears. ⋮ → Translate page does it for any page. While it works, tapping the ring in the address bar shows how far it has got and lets you cancel; once done, tapping the icon brings the original back. A red icon means some of the text could not be translated; tap it to try that part again. Settings can turn the automatic part off or translate into English instead. |
 | **Keyboard and wide windows** | With a keyboard attached: Ctrl+L address, Ctrl+T / Ctrl+W new and close tab, Ctrl+Tab switch tab, Ctrl+R or F5 reload, Alt+← / Alt+→ back and forward, Ctrl+D bookmark, Ctrl+J Claude (the cursor lands in its message box), Esc cancels. In the message box Enter sends and Shift+Enter starts a new line. Right-click a link to open it in a new tab or copy it. On a window wider than it is tall (a monitor, a tablet, a phone on its side) Claude sits beside the page. The bottom bar floats over the page instead of taking a strip of its own, on a phone as on a wide window, and the page runs down behind the navigation bar; the page still scrolls clear of the bar. |
+| **Links from other apps** | Links opened or shared from other apps arrive in a tab, including from apps that open links in a "custom tab" (X, Discord, Gmail). Back from such a tab returns to the app it came from. Settings has a row that makes this the default browser. |
+| **Sign-in windows** | A window a page opens to sign in closes by itself when the sign-in is done and the page that opened it comes back. Until then, back or the arrow in the address bar returns to that page. |
+| **Downloads** | Files a page offers are saved to Download/AgenticBrowser, with progress in a notification. ⋮ → Downloads lists them; tap one to open it. |
+| **Videos on X** | On a post's page on x.com, a download button in the address bar saves the post's video in the quality you pick. It works with your own sign-in, so it reaches what your account can see. Claude can do it too ("save this video"). Saved videos are for your own keeping; reposting someone else's video needs their permission. |
 | **Hands off to apps** | A link meant for an app, such as a sign-in returning to its app or a payment app, asks before it opens there. |
 | **Google sign-in** | Built on the Firefox engine (GeckoView), so the Google sign-in that WebView apps are refused works. |
 | **Import from Chrome** | Bookmarks (HTML) and passwords (CSV), with saved logins filled in on sign-in pages. |
@@ -133,7 +137,8 @@ Claude is sent a numbered text list of the buttons, links and inputs rather than
 ## Known limits
 
 - Translation follows a page for up to about 60,000 characters of new text after the first screen; past that (a very long endless feed), new text stays as it was until you translate again.
-- No history or download manager. Open tabs are gone when the app is closed.
+- No history. Open tabs are gone when the app is closed, and so is a download that was still on its way.
+- Saving a video on X has been tested against made-up answers and the engine's plumbing, not yet against a signed-in account; X changes its site often, and the button simply does not appear when the app cannot find the video.
 - Claude works in the tab you are looking at. Switch tabs mid-task and it carries on in the new one.
 - Keep the browser on screen while Claude works. A page opened in a new tab while the app is in the background may not finish loading until you come back to it.
 - JavaScript alert/confirm dialogs, `<select>` dropdowns and file pickers do not appear.
@@ -209,6 +214,10 @@ JAVA_TOOL_OPTIONS=-Djdk.net.unixdomain.tmpdir=<path> -Djava.io.tmpdir=<path>
 | **데스크톱 사이트** | 태블릿, 펼친 폴더블, 외부 디스플레이에서는 데스크톱 버전으로, 폰에서는 모바일 버전으로 엽니다. 설정에서 한쪽으로 고정할 수 있습니다. |
 | **번역** | 한국어도 영어도 아닌 페이지는 Anthropic API(Claude Sonnet)로 알아서 한국어로 번역합니다. 화면에 보이는 부분이 몇 초 안에 먼저 바뀌고, 나머지는 스크롤해서 다가가는 대로 번역합니다. 페이지가 나중에 덧붙이거나 다시 그리는 글(늦게 뜨는 상단 메뉴, 불러오는 댓글)도 나타나는 대로 번역합니다. ⋮ → 페이지 번역으로 어느 페이지든 번역할 수 있습니다. 번역 중에는 주소창의 링을 누르면 진행 정도를 보고 취소할 수 있고, 다 끝난 뒤 아이콘을 누르면 원문으로 돌아갑니다. 아이콘이 빨간색이면 일부를 번역하지 못한 것이고, 누르면 그 부분만 다시 시도합니다. 설정에서 자동 번역을 끄거나 영어로 번역하게 바꿀 수 있습니다. |
 | **키보드와 넓은 창** | 키보드를 연결하면 Ctrl+L 주소창, Ctrl+T / Ctrl+W 새 탭과 탭 닫기, Ctrl+Tab 탭 전환, Ctrl+R 또는 F5 새로고침, Alt+← / Alt+→ 뒤로와 앞으로, Ctrl+D 북마크, Ctrl+J Claude(커서가 입력창으로 갑니다), Esc 취소를 씁니다. Claude 입력창에서는 Enter로 보내고 Shift+Enter로 줄을 바꿉니다. 링크를 오른쪽 클릭하면 새 탭에서 열거나 주소를 복사합니다. 가로가 세로보다 긴 창(모니터, 태블릿, 가로로 돌린 폰)에서는 Claude 패널이 페이지 옆에 놓입니다. 하단 바는 폰에서도 넓은 창에서처럼 따로 띠를 차지하지 않고 페이지 위에 떠 있고, 페이지는 화면 아래 끝(내비게이션 바 뒤)까지 채웁니다. 끝까지 내리면 페이지가 바에 가리지 않게 올라옵니다. |
+| **다른 앱의 링크** | 다른 앱에서 열거나 공유한 링크가 탭으로 열립니다. 링크를 "커스텀 탭"으로 여는 앱(X, 디스코드, Gmail)에서도 됩니다. 그렇게 열린 탭에서 뒤로 가면 원래 앱으로 돌아갑니다. 설정에서 기본 브라우저로 지정할 수 있습니다. |
+| **로그인 창** | 페이지가 로그인하려고 연 창은 로그인이 끝나면 닫히고, 창을 연 페이지로 돌아옵니다. 그 전에도 뒤로 가기나 주소창의 화살표로 돌아갈 수 있습니다. |
+| **다운로드** | 페이지가 내려 주는 파일을 Download/AgenticBrowser에 저장하고, 진행 정도를 알림으로 보여 줍니다. ⋮ → 다운로드에서 받은 파일을 보고 눌러서 엽니다. |
+| **X 영상 저장** | x.com의 게시물 페이지에서 주소창의 다운로드 버튼을 누르면 화질을 골라 영상을 저장합니다. 내 로그인으로 보는 페이지를 그대로 쓰므로 내 계정이 볼 수 있는 영상까지 됩니다. Claude에게 "이 영상 받아 줘"라고 시켜도 됩니다. 저장한 영상은 개인 보관용이고, 남의 영상을 다시 올리려면 올린 사람의 허락이 필요합니다. |
 | **앱으로 넘기기** | 로그인 후 앱으로 돌아가는 링크나 결제 앱 링크처럼 다른 앱을 여는 링크는 확인을 받고 그 앱에서 엽니다. |
 | **구글 로그인** | 파이어폭스 엔진(GeckoView)을 써서 WebView 앱에서 막히는 구글 로그인이 됩니다. |
 | **Chrome에서 가져오기** | 북마크(HTML)와 비밀번호(CSV)를 가져오고, 로그인 화면에서 자동으로 채웁니다. |
@@ -254,7 +263,8 @@ Chrome 데이터는 **설정 → Chrome에서 가져오기**에서 옮깁니다.
 ## 알려진 한계
 
 - 번역은 첫 화면 뒤로 새로 나타나는 글을 약 6만 자까지 따라갑니다. 그보다 길어지면(아주 긴 무한 스크롤 피드) 그 뒤의 글은 다시 번역하기 전까지 그대로입니다.
-- 방문 기록과 다운로드 관리가 없습니다. 열어 둔 탭은 앱을 종료하면 사라집니다.
+- 방문 기록이 없습니다. 열어 둔 탭은 앱을 종료하면 사라지고, 받던 중인 파일도 끊깁니다.
+- X 영상 저장은 직접 만든 응답과 엔진의 동작으로만 확인했고, 로그인한 계정으로는 아직 확인하지 못했습니다. X는 사이트를 자주 바꾸며, 앱이 영상을 찾지 못하면 버튼이 나타나지 않습니다.
 - Claude는 지금 보고 있는 탭에서만 동작합니다. 작업 중에 탭을 바꾸면 바꾼 탭에서 이어 갑니다.
 - Claude가 일하는 동안에는 브라우저를 화면에 띄워 두세요. 앱이 백그라운드에 있을 때 새 탭에서 연 페이지는 다시 돌아올 때까지 다 열리지 않을 수 있습니다.
 - 자바스크립트 alert/confirm, `<select>` 드롭다운, 파일 업로드 선택 창이 뜨지 않습니다.

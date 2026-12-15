@@ -40,6 +40,7 @@ import dev.agentbrowser.browser.Shortcut
 import dev.agentbrowser.passwords.PasswordsScreen
 import dev.agentbrowser.settings.ImportSection
 import android.view.KeyEvent
+import dev.agentbrowser.browser.incomingLink
 import dev.agentbrowser.browser.shortcutFor
 import dev.agentbrowser.browser.wantsDesktopSite
 import dev.agentbrowser.settings.SettingsScreen
@@ -50,10 +51,25 @@ import dev.agentbrowser.update.UpdateSection
 import dev.agentbrowser.update.hasUpdate
 import java.util.Locale
 import kotlinx.coroutines.launch
+import android.Manifest
+import android.content.pm.PackageManager
+import android.widget.Toast
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.ui.platform.LocalContext
+import dev.agentbrowser.download.DownloadEvent
+import dev.agentbrowser.download.DownloadsScreen
+import dev.agentbrowser.download.SHOW_DOWNLOADS
+
+/** Whether this run of the app has already asked to show notifications; once is enough. */
+private var notifyAsked = false
 
 class MainActivity : ComponentActivity() {
     /** Counts links other apps hand over, so a screen in front of the browser gives way to the page. */
     private val linksOpened = MutableStateFlow(0)
+
+    /** Counts taps on a download's notification, which ask for the list of downloads. */
+    private val downloadsAsked = MutableStateFlow(0)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -75,6 +91,31 @@ class MainActivity : ComponentActivity() {
             var screen by rememberSaveable { mutableStateOf("browser") }
             val links by linksOpened.collectAsState()
             LaunchedEffect(links) { if (links > 0) screen = "browser" }
+            val asked by downloadsAsked.collectAsState()
+            LaunchedEffect(asked) { if (asked > 0) screen = "downloads" }
+            // A download says so as it starts and ends, wherever in the app the user is by then.
+            val context = LocalContext.current
+            val notify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+            LaunchedEffect(Unit) {
+                app.downloads.events.collect { event ->
+                    val words = app.settings.strings()
+                    val text = when (event) {
+                        is DownloadEvent.Started -> {
+                            // Android 13 and later ask before an app may show how far a download has got.
+                            if (Build.VERSION.SDK_INT >= 33 && !notifyAsked &&
+                                checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+                            ) {
+                                notifyAsked = true
+                                runCatching { notify.launch(Manifest.permission.POST_NOTIFICATIONS) }
+                            }
+                            words.downloadStarted(event.name)
+                        }
+                        is DownloadEvent.Finished -> words.downloadFinished(event.name)
+                        is DownloadEvent.Failed -> words.downloadDidNotFinish(event.name)
+                    }
+                    Toast.makeText(context, text, Toast.LENGTH_SHORT).show()
+                }
+            }
             // Pages saved one after another usually go to the same folder.
             var lastFolder by rememberSaveable { mutableStateOf("") }
             val scope = rememberCoroutineScope()
@@ -86,7 +127,7 @@ class MainActivity : ComponentActivity() {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
                     // The browser draws its page down to the bottom edge, behind the navigation bar, and keeps its
                     // own bar clear of it; the other screens keep clear of the system bars as a whole.
-                    val insets = if (screen in setOf("settings", "passwords", "bookmarks")) {
+                    val insets = if (screen in setOf("settings", "passwords", "bookmarks", "downloads")) {
                         Modifier.safeDrawingPadding()
                     } else {
                         Modifier
@@ -105,6 +146,10 @@ class MainActivity : ComponentActivity() {
                                     ImportSection(app.bookmarks, app.logins, snackbar, onShowPasswords = { screen = "passwords" })
                                     UpdateSection(app.updater, BuildConfig.VERSION_NAME, app.scope)
                                 }
+                            }
+                            "downloads" -> {
+                                BackHandler { screen = "browser" }
+                                DownloadsScreen(app.downloads, onBack = { screen = "browser" })
                             }
                             "passwords" -> {
                                 BackHandler { screen = "settings" }
@@ -149,6 +194,9 @@ class MainActivity : ComponentActivity() {
                                     onToggleBookmark = { bookmarkDialog = true },
                                     onBookmarks = { screen = "bookmarks" },
                                     onSettings = { screen = "settings" },
+                                    xVideos = app.xVideos,
+                                    onSaveVideo = { name, address -> app.downloads.fetch(address, name, "video/mp4") },
+                                    onDownloads = { screen = "downloads" },
                                 )
                                 if (bookmarkDialog) {
                                     val existing = bookmarks.firstOrNull { it.url == url }
@@ -191,7 +239,6 @@ class MainActivity : ComponentActivity() {
         openLink(intent)
     }
 
-    /** Opens an http(s) link another app handed over. */
     // Shortcuts are taken here, ahead of the page, so they work while the page has the keyboard.
     override fun dispatchKeyEvent(event: KeyEvent): Boolean {
         val shortcuts = (application as App).shortcuts
@@ -215,11 +262,15 @@ class MainActivity : ComponentActivity() {
             resources.configuration.smallestScreenWidthDp
         }
 
+    /** Opens the web link another app handed over, opened or shared. */
     private fun openLink(intent: Intent?) {
-        val link = intent?.takeIf { it.action == Intent.ACTION_VIEW }?.dataString ?: return
-        if (link.startsWith("http://", ignoreCase = true) || link.startsWith("https://", ignoreCase = true)) {
-            (application as App).browser.openLink(link)
-            linksOpened.value++
+        intent ?: return
+        if (intent.getBooleanExtra(SHOW_DOWNLOADS, false)) {
+            downloadsAsked.value++
+            return
         }
+        val link = incomingLink(intent.action, intent.dataString, intent.getStringExtra(Intent.EXTRA_TEXT)) ?: return
+        (application as App).browser.openLink(link)
+        linksOpened.value++
     }
 }

@@ -45,7 +45,11 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.automirrored.filled.Undo
 import androidx.compose.material.icons.outlined.Bookmarks
+import androidx.compose.material.icons.outlined.Download
+import dev.agentbrowser.x.SaveVideoSheet
+import dev.agentbrowser.x.XVideos
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Lock
 import androidx.compose.material.icons.outlined.Public
@@ -72,6 +76,7 @@ import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
+import android.app.Activity
 import android.view.View
 import android.widget.Toast
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -152,6 +157,9 @@ fun BrowserScreen(
     onToggleBookmark: () -> Unit,
     onBookmarks: () -> Unit,
     onSettings: () -> Unit,
+    xVideos: XVideos,
+    onSaveVideo: (name: String, url: String) -> Unit,
+    onDownloads: () -> Unit,
     modifier: Modifier = Modifier,
 ) {
     val url by controller.url.collectAsState()
@@ -173,11 +181,18 @@ fun BrowserScreen(
     val colors = MaterialTheme.colorScheme
     val s = LocalStrings.current
 
+    val context = LocalContext.current
+    val tabs by controller.tabs.collectAsState()
+    val opened = tab.openerId != null && tabs.any { it.id == tab.openerId }
+    // With no earlier page, a window a page opened closes back to that page, and a link from another app
+    // closes back to that app.
+    BackHandler(enabled = !canGoBack && (opened || tab.fromApp)) {
+        if (controller.backOut() == BackOut.App) (context as? Activity)?.moveTaskToBack(true)
+    }
     BackHandler(enabled = canGoBack) { controller.back() }
     BackHandler(enabled = chatOpen) { chatOpen = false }
     BackHandler(enabled = fullChat) { chatExpanded = false }
 
-    val context = LocalContext.current
     val externalLink by controller.externalLink.collectAsState()
     externalLink?.let { link ->
         AlertDialog(
@@ -339,6 +354,9 @@ fun BrowserScreen(
                 onToggleBookmark = onToggleBookmark,
                 onBookmarks = onBookmarks,
                 onSettings = onSettings,
+                xVideos = xVideos,
+                onSaveVideo = onSaveVideo,
+                onDownloads = onDownloads,
             )
         }
     }
@@ -453,6 +471,9 @@ private fun CommandBar(
     onToggleBookmark: () -> Unit,
     onBookmarks: () -> Unit,
     onSettings: () -> Unit,
+    xVideos: XVideos,
+    onSaveVideo: (name: String, url: String) -> Unit,
+    onDownloads: () -> Unit,
 ) {
     val url by controller.url.collectAsState()
     val progress by controller.progress.collectAsState()
@@ -461,6 +482,7 @@ private fun CommandBar(
     val tabs by controller.tabs.collectAsState()
     val currentTab by controller.current.collectAsState()
     val privateTab = currentTab.private
+    val opened = currentTab.openerId != null && tabs.any { it.id == currentTab.openerId }
     val loading = progress in 1..99 && !onStartPage
     // Editing swaps the read-only host for a fresh text field, so the field always starts from the full URL.
     var editing by addressEdit
@@ -472,6 +494,11 @@ private fun CommandBar(
 
     BackHandler(enabled = editing != null) { editing = null }
     if (tabsOpen) TabsSheet(controller, onDismiss = { tabsOpen = false })
+    // The post this page shows, once X has sent the page its video.
+    val xVersion by xVideos.version.collectAsState()
+    val xPost = remember(url, xVersion) { xVideos.postAt(url) }
+    var savingVideo by remember { mutableStateOf(false) }
+    if (savingVideo) xPost?.let { SaveVideoSheet(it, onSave = onSaveVideo, onDismiss = { savingVideo = false }) }
 
     // On a wide window the bar stays a bar: centred, not stretched from edge to edge.
     Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
@@ -617,6 +644,16 @@ private fun CommandBar(
                             Icon(Icons.Outlined.Translate, contentDescription = s.partlyTranslated, tint = colors.error)
                         }
                     }
+                    if (xPost != null) {
+                        IconButton(onClick = { savingVideo = true }) {
+                            Icon(Icons.Outlined.Download, contentDescription = s.saveVideo, tint = colors.primary)
+                        }
+                    }
+                    if (opened) {
+                        IconButton(onClick = controller::returnToOpener) {
+                            Icon(Icons.AutoMirrored.Filled.Undo, contentDescription = s.backToOpener, tint = colors.primary)
+                        }
+                    }
                     if (loading) {
                         IconButton(onClick = controller::stop) {
                             Icon(Icons.Filled.Close, contentDescription = s.stopLoading, tint = colors.onSurfaceVariant)
@@ -694,6 +731,7 @@ private fun CommandBar(
                             )
                         }
                         if (updateAvailable) item(s.updateMenu, Icons.Outlined.SystemUpdate, action = onSettings)
+                        if (opened) item(s.backToOpener, Icons.AutoMirrored.Filled.Undo, action = controller::returnToOpener)
                         item(s.newTab, Icons.Filled.Add) { controller.newTab() }
                         // The other kind of tab than new tabs are by default.
                         if (controller.privateTabs) {
@@ -711,7 +749,9 @@ private fun CommandBar(
                                 item(s.showOriginal, Icons.Outlined.Translate, action = onShowOriginal)
                             }
                         }
+                        if (xPost != null) item(s.saveVideo, Icons.Outlined.Download) { savingVideo = true }
                         item(s.bookmarks, Icons.Outlined.Bookmarks, action = onBookmarks)
+                        item(s.downloads, Icons.Outlined.Download, action = onDownloads)
                         item(s.home, Icons.Outlined.Home, enabled = !onStartPage, action = controller::home)
                         item(s.settings, Icons.Outlined.Settings, action = onSettings)
                     }

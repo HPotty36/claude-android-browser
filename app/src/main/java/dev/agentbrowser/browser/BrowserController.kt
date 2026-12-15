@@ -15,6 +15,8 @@ import dev.agentbrowser.translate.TranslationState
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -28,6 +30,8 @@ import org.mozilla.geckoview.GeckoSessionSettings
 import org.mozilla.geckoview.WebExtension
 import org.mozilla.geckoview.WebExtensionController
 import org.mozilla.geckoview.WebRequestError
+import org.mozilla.geckoview.WebResponse
+import org.json.JSONObject
 import org.mozilla.geckoview.AllowOrDeny
 
 /** The blank page the start screen is drawn over. */
@@ -35,6 +39,9 @@ const val HOME_URL = "about:blank"
 
 /** Where site addresses are looked up when encrypted DNS is on. */
 const val DOH_URL = "https://cloudflare-dns.com/dns-query"
+
+private const val AGENT = "agent"
+private const val XMEDIA = "xmedia"
 
 /** uBlock Origin, bundled as assets/ublock by the build. */
 const val AD_BLOCKER_ID = "uBlock0@raymondhill.net"
@@ -44,9 +51,19 @@ private fun trrMode(on: Boolean) =
     if (on) GeckoRuntimeSettings.TRR_MODE_FIRST else GeckoRuntimeSettings.TRR_MODE_OFF
 
 /** One open page: its engine session and what the chrome shows about it. */
-class Tab internal constructor(val id: Long, val session: GeckoSession, capture: suspend () -> Bitmap?) {
+class Tab internal constructor(
+    val id: Long,
+    val session: GeckoSession,
+    /** The tab whose page opened this one as a window of its own (a sign-in window, say); null for the rest. */
+    val openerId: Long? = null,
+    capture: suspend () -> Bitmap?,
+) {
     /** A private tab keeps no history, cookies or site data once it is closed. */
     val private: Boolean get() = session.settings.usePrivateMode
+
+    /** Whether another app handed over the link this tab was opened for. Going back from it leads to that app. */
+    var fromApp: Boolean = false
+        internal set
 
     internal val _url = MutableStateFlow("")
     internal val _title = MutableStateFlow("")
@@ -152,6 +169,7 @@ class BrowserController(
     private var nextId = 1L
     private var extension: WebExtension? = null
     private var extensionReady = false
+    private val unsettled = mutableSetOf(AGENT, XMEDIA)
 
     private val _externalLink = MutableStateFlow<String?>(null)
     /** A link a page tried to open that is meant for another app (a sign-in handing back to its app, a payment app). */
@@ -218,7 +236,42 @@ class BrowserController(
             )
     }
 
-    /** Built-in extensions work in private tabs too: the page script for Claude, and the ad blocker. */
+    /** Called with whatever X sent a page that mentions a video, and the address of that page; see assets/xmedia. */
+    var onXAnswer: ((body: String, page: String) -> Unit)? = null
+
+    /** Called with a file a page offers instead of showing; whoever takes it closes its body. */
+    var onDownload: ((WebResponse) -> Unit)? = null
+
+    private val xAnswers = object : WebExtension.MessageDelegate {
+        override fun onMessage(nativeApp: String, message: Any, sender: WebExtension.MessageSender): GeckoResult<Any>? {
+            val said = message as? JSONObject ?: return null
+            if (said.optBoolean("ready")) settle(XMEDIA)
+            said.optString("body").takeIf { it.isNotEmpty() }?.let { onXAnswer?.invoke(it, said.optString("page")) }
+            return null
+        }
+    }
+
+    init {
+        runtime.webExtensionController
+            .ensureBuiltIn("resource://android/assets/xmedia/", "xmedia@agentbrowser")
+            .then { installed -> allowInPrivateTabs(installed) }
+            .accept(
+                { installed ->
+                    installed?.setMessageDelegate(xAnswers, "xmedia")
+                    // It says when it is listening; should it never say, pages are not held back for long.
+                    scope.launch {
+                        delay(2_000)
+                        settle(XMEDIA)
+                    }
+                },
+                { error ->
+                    Log.e("AgentBrowser", "X video finder failed to install", error)
+                    settle(XMEDIA)
+                },
+            )
+    }
+
+    /** Built-in extensions work in private tabs too: the page script for Claude, the ad blocker, the X video finder. */
     private fun allowInPrivateTabs(installed: WebExtension?): GeckoResult<WebExtension> =
         if (installed == null || installed.metaData.allowedInPrivateBrowsing) {
             GeckoResult.fromValue(installed)
@@ -282,12 +335,20 @@ class BrowserController(
         runtime.settings.setTrustedRecursiveResolverMode(trrMode(on))
     }
 
-    /** Pages load only after the extension is ready, so their content script can reach the app. */
     private fun onExtensionReady(installed: WebExtension?) {
         extension = installed
+        _tabs.value.forEach(::attachDriver)
+        settle(AGENT)
+    }
+
+    /**
+     * Pages load only after the built-in extensions that read them are ready: the agent's page script, so it
+     * can reach the app, and the X video finder, so it sees the first page as well as the later ones.
+     */
+    private fun settle(name: String) {
+        if (!unsettled.remove(name) || unsettled.isNotEmpty()) return
         extensionReady = true
         _tabs.value.forEach { tab ->
-            attachDriver(tab)
             tab.pendingUrl?.let { tab.session.loadUri(it) }
             tab.pendingUrl = null
         }
@@ -301,8 +362,8 @@ class BrowserController(
      * Adds a tab around [session]. With a [url] the session is opened here and loads it; without one the
      * engine opens the session itself (a page asked for a new window).
      */
-    private fun addTab(session: GeckoSession, url: String?): Tab {
-        val tab = Tab(nextId++, session) { capturePage?.invoke() }
+    private fun addTab(session: GeckoSession, url: String?, openerId: Long? = null): Tab {
+        val tab = Tab(nextId++, session, openerId) { capturePage?.invoke() }
         session.navigationDelegate = object : GeckoSession.NavigationDelegate {
             override fun onLocationChange(
                 session: GeckoSession,
@@ -356,7 +417,7 @@ class BrowserController(
             override fun onNewSession(session: GeckoSession, uri: String): GeckoResult<GeckoSession> {
                 // A window a private page opens is private too; otherwise the page could carry what it knows out of it.
                 val child = newSession(session.settings.usePrivateMode)
-                _current.value = addTab(child, url = null)
+                _current.value = addTab(child, url = null, openerId = tab.id)
                 return GeckoResult.fromValue(child)
             }
         }
@@ -390,6 +451,17 @@ class BrowserController(
                 val link = element.linkUri
                 if (link != null && isHttpLink(link)) _contextLink.value = link
             }
+
+            // A file the engine does not show itself: a download.
+            override fun onExternalResponse(session: GeckoSession, response: WebResponse) {
+                val take = onDownload
+                if (take != null) take(response) else runCatching { response.body?.close() }
+            }
+
+            // A sign-in window closes itself when it is done; the tab goes with it, back to the page that opened it.
+            override fun onCloseRequest(session: GeckoSession) {
+                close(tab.id)
+            }
         }
         session.promptDelegate = promptDelegate
         applyDesktopSite(session)
@@ -405,7 +477,32 @@ class BrowserController(
     /** Opens a link another app handed over: in the current tab while that is blank, otherwise in a new one. */
     fun openLink(url: String) {
         val tab = _current.value
-        if (linkNeedsNewTab(tab.url.value, tab.pendingUrl)) newTab(url) else load(url)
+        if (linkNeedsNewTab(tab.url.value, tab.pendingUrl)) newTab(url).fromApp = true
+        else {
+            tab.fromApp = true
+            load(url)
+        }
+    }
+
+    /** The tab whose page opened [tab], while it is still open. */
+    fun openerOf(tab: Tab): Tab? = tab.openerId?.let { id -> _tabs.value.firstOrNull { it.id == id } }
+
+    /**
+     * Where going back leads from a tab with no page left to go back to: [BackOut.Opener] closes a window a
+     * page opened and returns to that page, [BackOut.App] closes a tab another app asked for so the user
+     * lands back in that app, [BackOut.Nowhere] leaves everything as it is.
+     */
+    fun backOut(): BackOut {
+        val tab = _current.value
+        val target = backOutTarget(tab.canGoBack.value, openerOf(tab) != null, tab.fromApp)
+        if (target != BackOut.Nowhere) close(tab.id)
+        return target
+    }
+
+    /** Closes the current tab and shows the page that opened it. Does nothing in a tab no page opened. */
+    fun returnToOpener() {
+        val tab = _current.value
+        if (openerOf(tab) != null) close(tab.id)
     }
 
     private fun cleaned(url: String) = if (privacy.stripTracking) withoutTrackingParameters(url) else url
@@ -440,7 +537,7 @@ class BrowserController(
     /** Closes a tab. Closing the last one leaves a fresh blank tab. */
     fun close(id: Long) {
         val closing = _tabs.value.firstOrNull { it.id == id } ?: return
-        val next = currentAfterClose(_tabs.value.map { it.id }, _current.value.id, id)
+        val next = currentAfterClose(_tabs.value.map { it.id }, _current.value.id, id, closing.openerId)
         _tabs.value = _tabs.value - closing
         if (next == null) newTab() else select(next)
         closing.forgetTranslation()

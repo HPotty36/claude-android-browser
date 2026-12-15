@@ -25,8 +25,8 @@ android {
         applicationId = "dev.agentbrowser"
         minSdk = 26
         targetSdk = 37
-        versionCode = 22
-        versionName = "0.10.2"
+        versionCode = 23
+        versionName = "0.11.0"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         ndk { abiFilters += listOf("arm64-v8a") }
     }
@@ -42,7 +42,11 @@ android {
     }
     buildTypes {
         // A separate app id, so installing or testing a debug build never touches the release install's data.
-        debug { applicationIdSuffix = ".debug" }
+        debug {
+            applicationIdSuffix = ".debug"
+            // -Pemulator adds the engine for an emulator on a PC, which the phones' build leaves out.
+            if (providers.gradleProperty("emulator").isPresent) ndk { abiFilters += "x86_64" }
+        }
         release {
             isMinifyEnabled = false
             signingConfig = signingConfigs.getByName(if (keystoreProps.containsKey("storeFile")) "release" else "debug")
@@ -111,6 +115,7 @@ dependencies {
     implementation("androidx.compose.material3:material3")
     implementation("androidx.activity:activity-compose:1.10.1")
     implementation("androidx.lifecycle:lifecycle-viewmodel-compose:2.9.4")
+    implementation("androidx.browser:browser:1.8.0")
     implementation("org.mozilla.geckoview:geckoview:160.0.20261104181552")
 
     implementation("com.squareup.okhttp3:okhttp:4.12.0")

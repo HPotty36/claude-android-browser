@@ -66,6 +66,12 @@ val TOOLS: List<ToolDef> = listOf(
         "Looks at the visible page as an image. Use only when read_page is not enough.",
         schema(),
     ),
+    ToolDef(
+        "save_video",
+        "Saves the video in the X (Twitter) post the current page shows to the phone's Download folder. " +
+            "Works only on a post's own page on x.com, after the page has loaded.",
+        schema(),
+    ),
 )
 
 /** The instructions Claude works under. [replyLanguage] is the language it answers the user in. */

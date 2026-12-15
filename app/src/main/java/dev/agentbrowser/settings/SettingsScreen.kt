@@ -78,6 +78,7 @@ fun SettingsScreen(
             ModelPicker(settings)
             SectionLabel(s.searchEngine)
             SearchEnginePicker(settings)
+            DefaultBrowserRow()
             SectionLabel(s.desktopSite)
             DesktopSitePicker(settings)
             SectionLabel(s.translation)

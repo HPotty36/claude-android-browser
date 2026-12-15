@@ -220,6 +220,25 @@ interface Strings {
     val savePasswordTitle: String
     val notNow: String
     val chooseAccount: String
+
+    // Links from other apps and windows pages open
+    val backToOpener: String
+    val makeDefaultBrowser: String
+    val isDefaultBrowser: String
+    val defaultBrowserNote: String
+
+    // Downloads and saving videos
+    val downloads: String
+    val noDownloads: String
+    val downloadSaved: String
+    val downloadFailed: String
+    val noAppForFile: String
+    val saveVideo: String
+    val actionSaveVideo: String
+    fun downloadStarted(name: String): String
+    fun downloadFinished(name: String): String
+    fun downloadDidNotFinish(name: String): String
+    fun videoNumber(number: Int): String
 }
 
 object En : Strings {
@@ -421,6 +440,23 @@ object En : Strings {
     override val savePasswordTitle = "Save this password?"
     override val notNow = "Not now"
     override val chooseAccount = "Choose an account"
+
+    override val backToOpener = "Back to the page that opened this"
+    override val makeDefaultBrowser = "Make this the default browser"
+    override val isDefaultBrowser = "This is the default browser"
+    override val defaultBrowserNote = "Links in other apps open here."
+
+    override val downloads = "Downloads"
+    override val noDownloads = "Nothing downloaded yet"
+    override val downloadSaved = "Saved to Download/AgenticBrowser"
+    override val downloadFailed = "Download failed"
+    override val noAppForFile = "No app on this phone opens this file"
+    override val saveVideo = "Save video"
+    override val actionSaveVideo = "Save the video on this page"
+    override fun downloadStarted(name: String) = "Downloading $name"
+    override fun downloadFinished(name: String) = "Saved $name"
+    override fun downloadDidNotFinish(name: String) = "Could not download $name"
+    override fun videoNumber(number: Int) = "Video $number"
 }
 
 object Ko : Strings {
@@ -621,4 +657,21 @@ object Ko : Strings {
     override val savePasswordTitle = "비밀번호를 저장할까요?"
     override val notNow = "저장 안 함"
     override val chooseAccount = "로그인할 계정 선택"
+
+    override val backToOpener = "원래 페이지로"
+    override val makeDefaultBrowser = "기본 브라우저로 설정"
+    override val isDefaultBrowser = "기본 브라우저로 설정됨"
+    override val defaultBrowserNote = "다른 앱에서 누른 링크가 여기서 열립니다."
+
+    override val downloads = "다운로드"
+    override val noDownloads = "받은 파일이 없습니다"
+    override val downloadSaved = "Download/AgenticBrowser에 저장했습니다"
+    override val downloadFailed = "받지 못했습니다"
+    override val noAppForFile = "이 파일을 여는 앱이 없습니다"
+    override val saveVideo = "영상 저장"
+    override val actionSaveVideo = "이 페이지의 영상 저장"
+    override fun downloadStarted(name: String) = "받는 중: $name"
+    override fun downloadFinished(name: String) = "저장함: $name"
+    override fun downloadDidNotFinish(name: String) = "받지 못함: $name"
+    override fun videoNumber(number: Int) = "영상 $number"
 }
