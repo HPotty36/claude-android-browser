@@ -138,7 +138,7 @@ Claude is sent a numbered text list of the buttons, links and inputs rather than
 
 - Translation follows a page for up to about 60,000 characters of new text after the first screen; past that (a very long endless feed), new text stays as it was until you translate again.
 - No history. Open tabs are gone when the app is closed, and so is a download that was still on its way.
-- Saving a video on X has been tested against made-up answers and the engine's plumbing, not yet against a signed-in account; X changes its site often, and the button simply does not appear when the app cannot find the video.
+- Saving a video on X works by reading what X sends its own page. X changes its site often, and the button simply does not appear when the app cannot find the video. A link another app hands over opens in a private tab by default, where you are not signed in to X.
 - Claude works in the tab you are looking at. Switch tabs mid-task and it carries on in the new one.
 - Keep the browser on screen while Claude works. A page opened in a new tab while the app is in the background may not finish loading until you come back to it.
 - JavaScript alert/confirm dialogs, `<select>` dropdowns and file pickers do not appear.
@@ -264,7 +264,7 @@ Chrome 데이터는 **설정 → Chrome에서 가져오기**에서 옮깁니다.
 
 - 번역은 첫 화면 뒤로 새로 나타나는 글을 약 6만 자까지 따라갑니다. 그보다 길어지면(아주 긴 무한 스크롤 피드) 그 뒤의 글은 다시 번역하기 전까지 그대로입니다.
 - 방문 기록이 없습니다. 열어 둔 탭은 앱을 종료하면 사라지고, 받던 중인 파일도 끊깁니다.
-- X 영상 저장은 직접 만든 응답과 엔진의 동작으로만 확인했고, 로그인한 계정으로는 아직 확인하지 못했습니다. X는 사이트를 자주 바꾸며, 앱이 영상을 찾지 못하면 버튼이 나타나지 않습니다.
+- X 영상 저장은 X가 자기 페이지에 보내는 내용을 읽어서 동작합니다. X는 사이트를 자주 바꾸며, 앱이 영상을 찾지 못하면 버튼이 나타나지 않습니다. 다른 앱에서 넘어온 링크는 기본으로 사생활 보호 탭에서 열리고, 거기서는 X에 로그인돼 있지 않습니다.
 - Claude는 지금 보고 있는 탭에서만 동작합니다. 작업 중에 탭을 바꾸면 바꾼 탭에서 이어 갑니다.
 - Claude가 일하는 동안에는 브라우저를 화면에 띄워 두세요. 앱이 백그라운드에 있을 때 새 탭에서 연 페이지는 다시 돌아올 때까지 다 열리지 않을 수 있습니다.
 - 자바스크립트 alert/confirm, `<select>` 드롭다운, 파일 업로드 선택 창이 뜨지 않습니다.
