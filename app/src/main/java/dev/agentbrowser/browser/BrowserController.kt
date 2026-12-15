@@ -474,14 +474,22 @@ class BrowserController(
         return tab
     }
 
-    /** Opens a link another app handed over: in the current tab while that is blank, otherwise in a new one. */
+    /**
+     * Opens a link another app handed over, always in a normal tab: the link comes from where the user is
+     * signed in, and a private tab would show the page as a stranger sees it. A blank normal tab takes the
+     * link itself; a blank private one gives way to a new normal tab.
+     */
     fun openLink(url: String) {
         val tab = _current.value
-        if (linkNeedsNewTab(tab.url.value, tab.pendingUrl)) newTab(url).fromApp = true
-        else {
+        // The start page still waiting for the engine is as blank as one already shown.
+        val blank = !linkNeedsNewTab(tab.url.value, tab.pendingUrl?.takeIf { it != HOME_URL })
+        if (blank && !tab.private) {
             tab.fromApp = true
             load(url)
+            return
         }
+        newTab(url, private = false).fromApp = true
+        if (blank) close(tab.id)
     }
 
     /** The tab whose page opened [tab], while it is still open. */
