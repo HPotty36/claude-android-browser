@@ -47,10 +47,15 @@ On a desktop you can hand browser work to Claude. On a phone there has been no g
 | **Encrypted DNS** | Site lookups go over HTTPS (Cloudflare) by default, which gets past DNS-based blocking. Sites that support ECH also hide their name while connecting. |
 | **Desktop site** | Tablets, unfolded foldables and external displays get the desktop version of pages; phones get the mobile one. Settings can force either. |
 | **Translation** | Pages that are in neither Korean nor English are translated into Korean by themselves, through the Anthropic API (Claude Sonnet). What is on screen comes first, within seconds; the rest of the page is translated as you scroll towards it, and text the page adds or redraws later (a header that appears late, comments that load) is translated as it appears. ⋮ → Translate page does it for any page. While it works, tapping the ring in the address bar shows how far it has got and lets you cancel; once done, tapping the icon brings the original back. A red icon means some of the text could not be translated; tap it to try that part again. Settings can turn the automatic part off or translate into English instead. |
-| **Keyboard and wide windows** | With a keyboard attached: Ctrl+L address, Ctrl+T / Ctrl+W new and close tab, Ctrl+Tab switch tab, Ctrl+R or F5 reload, Alt+← / Alt+→ back and forward, Ctrl+D bookmark, Ctrl+J Claude (the cursor lands in its message box), Esc cancels. In the message box Enter sends and Shift+Enter starts a new line. Right-click a link to open it in a new tab or copy it. On a window wider than it is tall (a monitor, a tablet, a phone on its side) Claude sits beside the page. The bottom bar floats over the page instead of taking a strip of its own, on a phone as on a wide window, and the page runs down behind the navigation bar; the page still scrolls clear of the bar. |
+| **Keyboard and wide windows** | With a keyboard attached: Ctrl+L address, Ctrl+T / Ctrl+W new and close tab, Ctrl+Tab switch tab, Ctrl+R or F5 reload, Alt+← / Alt+→ back and forward, Ctrl+D bookmark, Ctrl+F or F3 find on the page, Ctrl+J Claude (the cursor lands in its message box), Esc cancels. In the message box Enter sends and Shift+Enter starts a new line. Right-click a link to open it in a new tab or copy it. On a window wider than it is tall (a monitor, a tablet, a phone on its side) Claude sits beside the page. The bottom bar floats over the page instead of taking a strip of its own, on a phone as on a wide window, and the page runs down behind the navigation bar; the page still scrolls clear of the bar. |
 | **Links from other apps** | Links opened or shared from other apps arrive in a normal tab (not a private one, so sites you are signed in to know you), including from apps that open links in a "custom tab" (X, Discord, Gmail). Back from such a tab returns to the app it came from. Settings has a row that makes this the default browser. |
 | **Sign-in windows** | A window a page opens to sign in closes by itself when the sign-in is done and the page that opened it comes back. Until then, back or the arrow in the address bar returns to that page. |
 | **Downloads** | Files a page offers are saved to Download/AgenticBrowser, with progress in a notification. ⋮ → Downloads lists them; tap one to open it. |
+| **Camera, microphone and location** | A page that asks for them (a video call, an online exam's camera check, a map) gets a question first; with several cameras you choose the front or the back one. Android's own permission is asked for at the same moment. What you allow holds for that site in that tab until the tab is closed. |
+| **Page dialogs** | Alerts, confirmations and prompts, lists (`<select>`), date and time pickers, colour pickers, file uploads (from your files or straight from the camera), a site's own sign-in box, "leave this page?" and "send the form again?", windows a page tries to open by itself, and a page's share button all reach you. A page that keeps showing dialogs can be stopped. A tab in the background keeps its question until you open it. |
+| **History** | Pages opened in normal tabs are kept under ⋮ → History, by day, searchable, each one removable. Typing an address suggests matching bookmarks and pages from the history. Private tabs leave nothing, and clearing history and cookies in settings clears it too. |
+| **Find and share** | ⋮ → Find in page (or Ctrl+F / F3) highlights every match and steps through them, showing which one of how many. ⋮ → Share page sends the address to another app. |
+| **Full screen** | A video or game that asks for the whole screen gets it, without the bars; back returns. |
 | **Videos on X** | On a post's page on x.com, a download button in the address bar saves the post's video in the quality you pick. It works with your own sign-in, so it reaches what your account can see. Claude can do it too ("save this video"). Saved videos are for your own keeping; reposting someone else's video needs their permission. |
 | **Hands off to apps** | A link meant for an app, such as a sign-in returning to its app or a payment app, asks before it opens there. |
 | **Google sign-in** | Built on the Firefox engine (GeckoView), so the Google sign-in that WebView apps are refused works. |
@@ -137,15 +142,14 @@ Claude is sent a numbered text list of the buttons, links and inputs rather than
 ## Known limits
 
 - Translation follows a page for up to about 60,000 characters of new text after the first screen; past that (a very long endless feed), new text stays as it was until you translate again.
-- No history. Open tabs are gone when the app is closed, and so is a download that was still on its way.
+- Open tabs are gone when the app is closed, and so is a download that was still on its way.
 - Saving a video on X works by reading what X sends its own page. X changes its site often, and the button simply does not appear when the app cannot find the video.
 - Claude works in the tab you are looking at. Switch tabs mid-task and it carries on in the new one.
 - Keep the browser on screen while Claude works. A page opened in a new tab while the app is in the background may not finish loading until you come back to it.
-- JavaScript alert/confirm dialogs, `<select>` dropdowns and file pickers do not appear.
 - Sign-ins that return to their app through an ordinary `https://` link (an app link) stay in the browser. Dragging the side panel wider is not there yet.
 - Claude cannot read or operate elements inside iframes.
 - Encrypted DNS does not get past blocking that reads the site name from the connection (SNI) unless the site supports ECH. The ad blocker and tracking protection have no per-site switch yet.
-- With private tabs on (the default), sites you sign in to forget you when the app closes. Turn private tabs off in Settings → Privacy, or use ⋮ → New normal tab, for sites you want to stay signed in to.
+- With private tabs on (the default), sites you sign in to forget you when the app closes, and nothing goes into the history. Turn private tabs off in Settings → Privacy, or use ⋮ → New normal tab, for sites you want to stay signed in to.
 - Tor is not built in. Orbot or Tor VPN can send just this app through Tor with their per-app setting; Claude and translation requests then go through Tor too.
 - Password autofill and the import screens are covered by automated tests down to storage; they have not had much use on real sites.
 
@@ -213,10 +217,15 @@ JAVA_TOOL_OPTIONS=-Djdk.net.unixdomain.tmpdir=<path> -Djava.io.tmpdir=<path>
 | **암호화 DNS** | 주소 조회를 기본으로 HTTPS(Cloudflare)로 보내 DNS 차단을 지나갑니다. ECH를 지원하는 사이트는 접속할 때 이름도 가려집니다. |
 | **데스크톱 사이트** | 태블릿, 펼친 폴더블, 외부 디스플레이에서는 데스크톱 버전으로, 폰에서는 모바일 버전으로 엽니다. 설정에서 한쪽으로 고정할 수 있습니다. |
 | **번역** | 한국어도 영어도 아닌 페이지는 Anthropic API(Claude Sonnet)로 알아서 한국어로 번역합니다. 화면에 보이는 부분이 몇 초 안에 먼저 바뀌고, 나머지는 스크롤해서 다가가는 대로 번역합니다. 페이지가 나중에 덧붙이거나 다시 그리는 글(늦게 뜨는 상단 메뉴, 불러오는 댓글)도 나타나는 대로 번역합니다. ⋮ → 페이지 번역으로 어느 페이지든 번역할 수 있습니다. 번역 중에는 주소창의 링을 누르면 진행 정도를 보고 취소할 수 있고, 다 끝난 뒤 아이콘을 누르면 원문으로 돌아갑니다. 아이콘이 빨간색이면 일부를 번역하지 못한 것이고, 누르면 그 부분만 다시 시도합니다. 설정에서 자동 번역을 끄거나 영어로 번역하게 바꿀 수 있습니다. |
-| **키보드와 넓은 창** | 키보드를 연결하면 Ctrl+L 주소창, Ctrl+T / Ctrl+W 새 탭과 탭 닫기, Ctrl+Tab 탭 전환, Ctrl+R 또는 F5 새로고침, Alt+← / Alt+→ 뒤로와 앞으로, Ctrl+D 북마크, Ctrl+J Claude(커서가 입력창으로 갑니다), Esc 취소를 씁니다. Claude 입력창에서는 Enter로 보내고 Shift+Enter로 줄을 바꿉니다. 링크를 오른쪽 클릭하면 새 탭에서 열거나 주소를 복사합니다. 가로가 세로보다 긴 창(모니터, 태블릿, 가로로 돌린 폰)에서는 Claude 패널이 페이지 옆에 놓입니다. 하단 바는 폰에서도 넓은 창에서처럼 따로 띠를 차지하지 않고 페이지 위에 떠 있고, 페이지는 화면 아래 끝(내비게이션 바 뒤)까지 채웁니다. 끝까지 내리면 페이지가 바에 가리지 않게 올라옵니다. |
+| **키보드와 넓은 창** | 키보드를 연결하면 Ctrl+L 주소창, Ctrl+T / Ctrl+W 새 탭과 탭 닫기, Ctrl+Tab 탭 전환, Ctrl+R 또는 F5 새로고침, Alt+← / Alt+→ 뒤로와 앞으로, Ctrl+D 북마크, Ctrl+F 또는 F3 페이지에서 찾기, Ctrl+J Claude(커서가 입력창으로 갑니다), Esc 취소를 씁니다. Claude 입력창에서는 Enter로 보내고 Shift+Enter로 줄을 바꿉니다. 링크를 오른쪽 클릭하면 새 탭에서 열거나 주소를 복사합니다. 가로가 세로보다 긴 창(모니터, 태블릿, 가로로 돌린 폰)에서는 Claude 패널이 페이지 옆에 놓입니다. 하단 바는 폰에서도 넓은 창에서처럼 따로 띠를 차지하지 않고 페이지 위에 떠 있고, 페이지는 화면 아래 끝(내비게이션 바 뒤)까지 채웁니다. 끝까지 내리면 페이지가 바에 가리지 않게 올라옵니다. |
 | **다른 앱의 링크** | 다른 앱에서 열거나 공유한 링크가 일반 탭으로 열립니다(사생활 보호 탭이 아니라서 로그인한 사이트는 로그인된 채로 열립니다). 링크를 "커스텀 탭"으로 여는 앱(X, 디스코드, Gmail)에서도 됩니다. 그렇게 열린 탭에서 뒤로 가면 원래 앱으로 돌아갑니다. 설정에서 기본 브라우저로 지정할 수 있습니다. |
 | **로그인 창** | 페이지가 로그인하려고 연 창은 로그인이 끝나면 닫히고, 창을 연 페이지로 돌아옵니다. 그 전에도 뒤로 가기나 주소창의 화살표로 돌아갈 수 있습니다. |
 | **다운로드** | 페이지가 내려 주는 파일을 Download/AgenticBrowser에 저장하고, 진행 정도를 알림으로 보여 줍니다. ⋮ → 다운로드에서 받은 파일을 보고 눌러서 엽니다. |
+| **카메라·마이크·위치** | 페이지가 요청하면(화상 통화, 온라인 시험의 카메라 점검, 지도) 먼저 허용할지 묻습니다. 카메라가 여러 개면 전면과 후면 중에 고릅니다. 안드로이드 권한도 그때 함께 묻습니다. 허용한 사이트는 그 탭을 닫을 때까지 다시 묻지 않습니다. |
+| **페이지 대화 상자** | 알림·확인·입력 창, 목록(`<select>`), 날짜·시간 선택, 색 선택, 파일 업로드(파일에서 고르거나 카메라로 바로 찍기), 사이트 자체 로그인 창, "이 페이지에서 나갈까요?"와 "양식을 다시 보낼까요?", 페이지가 스스로 열려는 창, 페이지의 공유 버튼이 모두 동작합니다. 대화 상자를 계속 띄우는 페이지는 막을 수 있습니다. 백그라운드 탭의 질문은 그 탭을 열 때 나타납니다. |
+| **방문 기록** | 일반 탭에서 연 페이지를 ⋮ → 방문 기록에 날짜별로 모아 둡니다. 검색하고 하나씩 지울 수 있습니다. 주소창에 입력하면 맞는 북마크와 방문 기록을 제안합니다. 사생활 보호 탭은 기록을 남기지 않고, 설정의 방문 기록과 쿠키 지우기로 함께 지워집니다. |
+| **찾기와 공유** | ⋮ → 페이지에서 찾기(Ctrl+F / F3)로 일치하는 곳을 모두 표시하고, 몇 번째인지 보면서 하나씩 넘겨 봅니다. ⋮ → 페이지 공유로 주소를 다른 앱에 보냅니다. |
+| **전체 화면** | 영상이나 게임이 전체 화면을 요청하면 바를 모두 숨기고 화면 전체를 씁니다. 뒤로 가기로 돌아옵니다. |
 | **X 영상 저장** | x.com의 게시물 페이지에서 주소창의 다운로드 버튼을 누르면 화질을 골라 영상을 저장합니다. 내 로그인으로 보는 페이지를 그대로 쓰므로 내 계정이 볼 수 있는 영상까지 됩니다. Claude에게 "이 영상 받아 줘"라고 시켜도 됩니다. 저장한 영상은 개인 보관용이고, 남의 영상을 다시 올리려면 올린 사람의 허락이 필요합니다. |
 | **앱으로 넘기기** | 로그인 후 앱으로 돌아가는 링크나 결제 앱 링크처럼 다른 앱을 여는 링크는 확인을 받고 그 앱에서 엽니다. |
 | **구글 로그인** | 파이어폭스 엔진(GeckoView)을 써서 WebView 앱에서 막히는 구글 로그인이 됩니다. |
@@ -263,15 +272,14 @@ Chrome 데이터는 **설정 → Chrome에서 가져오기**에서 옮깁니다.
 ## 알려진 한계
 
 - 번역은 첫 화면 뒤로 새로 나타나는 글을 약 6만 자까지 따라갑니다. 그보다 길어지면(아주 긴 무한 스크롤 피드) 그 뒤의 글은 다시 번역하기 전까지 그대로입니다.
-- 방문 기록이 없습니다. 열어 둔 탭은 앱을 종료하면 사라지고, 받던 중인 파일도 끊깁니다.
+- 열어 둔 탭은 앱을 종료하면 사라지고, 받던 중인 파일도 끊깁니다.
 - X 영상 저장은 X가 자기 페이지에 보내는 내용을 읽어서 동작합니다. X는 사이트를 자주 바꾸며, 앱이 영상을 찾지 못하면 버튼이 나타나지 않습니다.
 - Claude는 지금 보고 있는 탭에서만 동작합니다. 작업 중에 탭을 바꾸면 바꾼 탭에서 이어 갑니다.
 - Claude가 일하는 동안에는 브라우저를 화면에 띄워 두세요. 앱이 백그라운드에 있을 때 새 탭에서 연 페이지는 다시 돌아올 때까지 다 열리지 않을 수 있습니다.
-- 자바스크립트 alert/confirm, `<select>` 드롭다운, 파일 업로드 선택 창이 뜨지 않습니다.
 - 일반 `https://` 주소(앱 링크)로 앱에 돌아가는 로그인은 브라우저에 머뭅니다. 옆 패널 너비 조절은 아직 없습니다.
 - iframe 안의 요소는 Claude가 읽거나 조작하지 못합니다.
 - 암호화 DNS는 접속 과정에서 사이트 이름(SNI)을 읽는 차단은 지나가지 못합니다. 사이트가 ECH를 지원할 때만 예외입니다. 광고 차단과 추적 방지를 사이트별로 끄는 기능은 아직 없습니다.
-- 사생활 보호 탭이 켜져 있으면(기본값) 로그인한 사이트도 앱을 닫으면 로그아웃됩니다. 로그인을 유지하고 싶은 사이트는 설정 → 개인정보 보호에서 사생활 보호 탭을 끄거나 ⋮ → 새 일반 탭에서 여세요.
+- 사생활 보호 탭이 켜져 있으면(기본값) 로그인한 사이트도 앱을 닫으면 로그아웃되고, 방문 기록에도 남지 않습니다. 로그인을 유지하고 싶은 사이트는 설정 → 개인정보 보호에서 사생활 보호 탭을 끄거나 ⋮ → 새 일반 탭에서 여세요.
 - Tor는 내장되어 있지 않습니다. Orbot이나 Tor VPN의 앱별 설정으로 이 앱만 Tor로 보낼 수 있고, 그러면 Claude와 번역 요청도 Tor를 거칩니다.
 - 비밀번호 자동 입력과 가져오기 화면은 자동 테스트로 저장소까지만 검증했고, 실제 사이트에서의 동작은 충분히 써 보지 못했습니다.
 
