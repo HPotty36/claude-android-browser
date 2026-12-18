@@ -255,6 +255,29 @@ interface Strings {
     val permissionAllow: String
     val permissionBlock: String
     val permissionOffInAndroid: String
+
+    // Questions a page puts to the user
+    fun pageSays(site: String): String
+    fun signInTo(site: String): String
+    val username: String
+    val password: String
+    val signIn: String
+    val signInFailed: String
+    val leavePageTitle: String
+    val leavePageText: String
+    val leave: String
+    val stay: String
+    val resendTitle: String
+    val resendText: String
+    val resend: String
+    fun popupBlocked(site: String): String
+    val uploadFile: String
+    val chooseFiles: String
+    val takePhoto: String
+    val recordVideo: String
+    val chooseColor: String
+    val hexColor: String
+    val setTime: String
 }
 
 object En : Strings {
@@ -488,6 +511,28 @@ object En : Strings {
     override val permissionAllow = "Allow"
     override val permissionBlock = "Block"
     override val permissionOffInAndroid = "This is turned off for Agentic Browser in Android settings"
+
+    override fun pageSays(site: String) = if (site.isEmpty()) "This page says" else "$site says"
+    override fun signInTo(site: String) = "Sign in to $site"
+    override val username = "Username"
+    override val password = "Password"
+    override val signIn = "Sign in"
+    override val signInFailed = "That username or password was not accepted"
+    override val leavePageTitle = "Leave this page?"
+    override val leavePageText = "Changes you made may not be saved."
+    override val leave = "Leave"
+    override val stay = "Stay"
+    override val resendTitle = "Send the form again?"
+    override val resendText = "This page is the answer to a form you sent. Reloading it sends the form again, which can repeat something like a payment."
+    override val resend = "Send again"
+    override fun popupBlocked(site: String) = "$site tried to open a new window"
+    override val uploadFile = "Add a file"
+    override val chooseFiles = "Choose from files"
+    override val takePhoto = "Take a photo"
+    override val recordVideo = "Record a video"
+    override val chooseColor = "Choose a colour"
+    override val hexColor = "Colour code"
+    override val setTime = "Set the time"
 }
 
 object Ko : Strings {
@@ -720,4 +765,26 @@ object Ko : Strings {
     override val permissionAllow = "허용"
     override val permissionBlock = "차단"
     override val permissionOffInAndroid = "안드로이드 설정에서 이 앱의 권한이 꺼져 있습니다"
+
+    override fun pageSays(site: String) = if (site.isEmpty()) "이 페이지의 메시지" else "${site}의 메시지"
+    override fun signInTo(site: String) = "${site}에 로그인"
+    override val username = "사용자 이름"
+    override val password = "비밀번호"
+    override val signIn = "로그인"
+    override val signInFailed = "사용자 이름이나 비밀번호가 맞지 않습니다"
+    override val leavePageTitle = "이 페이지에서 나갈까요?"
+    override val leavePageText = "입력한 내용이 저장되지 않을 수 있습니다."
+    override val leave = "나가기"
+    override val stay = "머무르기"
+    override val resendTitle = "양식을 다시 보낼까요?"
+    override val resendText = "이 페이지는 보낸 양식의 결과입니다. 새로고침하면 양식을 다시 보내서 결제 같은 일이 한 번 더 일어날 수 있습니다."
+    override val resend = "다시 보내기"
+    override fun popupBlocked(site: String) = "${site}에서 새 창을 열려고 했습니다"
+    override val uploadFile = "파일 추가"
+    override val chooseFiles = "파일에서 선택"
+    override val takePhoto = "사진 찍기"
+    override val recordVideo = "동영상 찍기"
+    override val chooseColor = "색 선택"
+    override val hexColor = "색상 코드"
+    override val setTime = "시간 설정"
 }

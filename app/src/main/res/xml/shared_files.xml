@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Photos and videos taken for a page's file field; the camera app writes them here. -->
+<paths>
+    <cache-path name="captures" path="captures/" />
+</paths>

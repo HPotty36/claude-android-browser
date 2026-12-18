@@ -61,6 +61,7 @@ import dev.agentbrowser.download.DownloadEvent
 import dev.agentbrowser.download.DownloadsScreen
 import dev.agentbrowser.download.SHOW_DOWNLOADS
 import dev.agentbrowser.site.SiteAskDialog
+import dev.agentbrowser.prompt.PagePromptDialog
 import dev.agentbrowser.site.androidGranted
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -238,11 +239,23 @@ class MainActivity : ComponentActivity() {
                                     onSaveVideo = { name, address -> app.downloads.fetch(address, name, "video/mp4") },
                                     onDownloads = { screen = "downloads" },
                                 )
-                                // A page asking for the camera, the microphone or the user's location, one at a time.
+                                // What a page asks the user (an alert, a list, a file; the camera, the location), one at
+                                // a time and only for the tab on screen: a tab in the background waits until it is shown.
                                 val siteAsks by app.sitePermissions.asks.collectAsState()
+                                val pagePrompts by app.pagePrompts.prompts.collectAsState()
                                 val openTabs by app.browser.tabs.collectAsState()
-                                LaunchedEffect(openTabs, siteAsks) { app.sitePermissions.dropAllBut(openTabs.map { it.session }) }
-                                siteAsks.firstOrNull()?.let { SiteAskDialog(it) }
+                                val shownTab by app.browser.current.collectAsState()
+                                LaunchedEffect(openTabs, siteAsks, pagePrompts) {
+                                    val sessions = openTabs.map { it.session }
+                                    app.sitePermissions.dropAllBut(sessions)
+                                    app.pagePrompts.dropAllBut(sessions)
+                                }
+                                val pagePrompt = pagePrompts.firstOrNull { it.session === shownTab.session }
+                                if (pagePrompt != null) {
+                                    PagePromptDialog(pagePrompt)
+                                } else {
+                                    siteAsks.firstOrNull { it.session === shownTab.session }?.let { SiteAskDialog(it) }
+                                }
                                 if (bookmarkDialog) {
                                     val existing = bookmarks.firstOrNull { it.url == url }
                                     val folders by app.bookmarks.folders.collectAsState()

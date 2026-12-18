@@ -56,6 +56,16 @@ fun facingOf(name: String): CameraFacing = when {
 fun preferredCamera(cameras: List<MediaDevice>): MediaDevice? =
     cameras.firstOrNull { facingOf(it.name) == CameraFacing.FRONT } ?: cameras.firstOrNull()
 
+/**
+ * The cameras the user chooses between: the first facing them and the first facing away, then any whose way of
+ * facing is unknown. A phone's other back cameras (wide, macro, depth) look the same in a list.
+ */
+fun cameraChoices(cameras: List<MediaDevice>): List<MediaDevice> =
+    listOfNotNull(
+        cameras.firstOrNull { facingOf(it.name) == CameraFacing.FRONT },
+        cameras.firstOrNull { facingOf(it.name) == CameraFacing.BACK },
+    ) + cameras.filter { facingOf(it.name) == CameraFacing.OTHER }
+
 /** The site a request comes from, as the user knows it. */
 fun siteOf(uri: String): String = runCatching { URI(uri).host }.getOrNull() ?: uri
 

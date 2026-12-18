@@ -56,9 +56,10 @@ fun SiteAskDialog(ask: SiteAsk) {
                             },
                             style = MaterialTheme.typography.bodyLarge,
                         )
-                        if (ask.cameras.size > 1) {
+                        val choices = cameraChoices(ask.cameras)
+                        if (choices.size > 1) {
                             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                                ask.cameras.forEachIndexed { index, each ->
+                                choices.forEachIndexed { index, each ->
                                     FilterChip(
                                         selected = camera == each,
                                         onClick = { camera = each },

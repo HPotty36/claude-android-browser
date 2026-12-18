@@ -69,4 +69,18 @@ class SitePermissionsTest {
         assertEquals("https://a.example:8443", originOf("https://a.example:8443/"))
         assertEquals("not a url", originOf("not a url"))
     }
+
+    // A phone can expose several back cameras (wide, macro, depth) the user cannot tell apart; the choice is
+    // the front one or the back one, plus any whose way of facing is unknown.
+    @Test fun theCamerasOfferedAreOneFacingEachWay() {
+        val back0 = MediaDevice("0", "camera 0, Facing back, Orientation 90")
+        val front1 = MediaDevice("1", "camera 1, Facing front, Orientation 270")
+        val back2 = MediaDevice("2", "camera 2, Facing back, Orientation 90")
+        val front3 = MediaDevice("3", "camera 3, Facing front, Orientation 270")
+        val usb = MediaDevice("9", "USB camera")
+        assertEquals(listOf(front1, back0), cameraChoices(listOf(back0, front1, back2, front3)))
+        assertEquals(listOf(front1, back0, usb), cameraChoices(listOf(back0, usb, front1, back2)))
+        assertEquals(listOf(back0), cameraChoices(listOf(back0, back2)))
+        assertEquals(emptyList<MediaDevice>(), cameraChoices(emptyList()))
+    }
 }

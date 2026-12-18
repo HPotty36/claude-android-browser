@@ -18,6 +18,7 @@ import dev.agentbrowser.data.AppDatabase
 import dev.agentbrowser.passwords.GeckoLoginStorage
 import dev.agentbrowser.passwords.LoginPromptDelegate
 import dev.agentbrowser.site.SitePermissions
+import dev.agentbrowser.prompt.PagePromptDelegate
 import dev.agentbrowser.passwords.LoginRepository
 import dev.agentbrowser.settings.AppSettings
 import dev.agentbrowser.settings.SecretStore
@@ -49,6 +50,8 @@ class App : Application() {
     val loginPrompts = LoginPromptDelegate()
     /** Pages asking for the camera, the microphone, the user's location: what the user is asked, and when. */
     val sitePermissions = SitePermissions(scope)
+    /** alert(), a <select>, a date field, a file to upload...: what pages ask the user. */
+    val pagePrompts = PagePromptDelegate(loginPrompts)
 
     /** One GeckoRuntime per process, so the controller lives with the application. */
     val browser: BrowserController by lazy {
@@ -60,7 +63,8 @@ class App : Application() {
             privateTabs = settings.privateTabs.value,
         ).also { controller ->
             controller.runtime.autocompleteStorageDelegate = GeckoLoginStorage(logins, scope)
-            controller.promptDelegate = loginPrompts
+            controller.promptDelegate = pagePrompts
+            pagePrompts.addressOf = { session -> controller.tabs.value.firstOrNull { it.session === session }?.url?.value }
             controller.permissionDelegate = sitePermissions
             controller.strings = settings::strings
             controller.onPageLoaded = { tab -> translations.onPageLoaded(tab) }
