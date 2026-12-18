@@ -62,6 +62,12 @@ import dev.agentbrowser.download.DownloadsScreen
 import dev.agentbrowser.download.SHOW_DOWNLOADS
 import dev.agentbrowser.site.SiteAskDialog
 import dev.agentbrowser.prompt.PagePromptDialog
+import dev.agentbrowser.history.HistoryScreen
+import dev.agentbrowser.history.addressSuggestions
+import android.view.WindowManager
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
 import dev.agentbrowser.site.androidGranted
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
@@ -168,8 +174,14 @@ class MainActivity : ComponentActivity() {
                 Surface(Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.surface) {
                     // The browser draws its page down to the bottom edge, behind the navigation bar, and keeps its
                     // own bar clear of it; the other screens keep clear of the system bars as a whole.
-                    val insets = if (screen in setOf("settings", "passwords", "bookmarks", "downloads")) {
+                    // A video filling the screen gets all of it: no bars, no gap for them, and the screen stays on.
+                    val fullScreen by app.browser.fullScreen.collectAsState()
+                    val inFullScreen = fullScreen && screen == "browser"
+                    LaunchedEffect(inFullScreen) { showSystemBars(!inFullScreen) }
+                    val insets = if (screen in setOf("settings", "passwords", "bookmarks", "downloads", "history")) {
                         Modifier.safeDrawingPadding()
+                    } else if (inFullScreen) {
+                        Modifier
                     } else {
                         Modifier
                             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
@@ -182,7 +194,10 @@ class MainActivity : ComponentActivity() {
                                 SettingsScreen(
                                     app.settings,
                                     onBack = { screen = "browser" },
-                                    onClearBrowsingData = { done -> app.browser.clearBrowsingData(done) },
+                                    onClearBrowsingData = { done ->
+                                        app.scope.launch { app.history.clear() }
+                                        app.browser.clearBrowsingData(done)
+                                    },
                                 ) { snackbar ->
                                     ImportSection(app.bookmarks, app.logins, snackbar, onShowPasswords = { screen = "passwords" })
                                     UpdateSection(app.updater, BuildConfig.VERSION_NAME, app.scope)
@@ -191,6 +206,17 @@ class MainActivity : ComponentActivity() {
                             "downloads" -> {
                                 BackHandler { screen = "browser" }
                                 DownloadsScreen(app.downloads, onBack = { screen = "browser" })
+                            }
+                            "history" -> {
+                                BackHandler { screen = "browser" }
+                                HistoryScreen(
+                                    app.history,
+                                    onOpen = {
+                                        app.browser.load(it)
+                                        screen = "browser"
+                                    },
+                                    onBack = { screen = "browser" },
+                                )
                             }
                             "passwords" -> {
                                 BackHandler { screen = "settings" }
@@ -238,6 +264,11 @@ class MainActivity : ComponentActivity() {
                                     xVideos = app.xVideos,
                                     onSaveVideo = { name, address -> app.downloads.fetch(address, name, "video/mp4") },
                                     onDownloads = { screen = "downloads" },
+                                    onHistory = { screen = "history" },
+                                    suggestionsFor = { typed ->
+                                        val marks = bookmarks.map { it.title to it.url }
+                                        addressSuggestions(typed, marks, app.history.search(typed, 50))
+                                    },
                                 )
                                 // What a page asks the user (an alert, a list, a file; the camera, the location), one at
                                 // a time and only for the tab on screen: a tab in the background waits until it is shown.
@@ -289,6 +320,19 @@ class MainActivity : ComponentActivity() {
                 }
               }
             }
+        }
+    }
+
+    /** Hides the status and navigation bars while something fills the screen; a swipe brings them back for a moment. */
+    private fun showSystemBars(show: Boolean) {
+        val bars = WindowCompat.getInsetsController(window, window.decorView)
+        if (show) {
+            bars.show(WindowInsetsCompat.Type.systemBars())
+            window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
+        } else {
+            bars.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            bars.hide(WindowInsetsCompat.Type.systemBars())
+            window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         }
     }
 

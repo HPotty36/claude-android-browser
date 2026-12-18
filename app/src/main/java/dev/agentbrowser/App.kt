@@ -19,6 +19,8 @@ import dev.agentbrowser.passwords.GeckoLoginStorage
 import dev.agentbrowser.passwords.LoginPromptDelegate
 import dev.agentbrowser.site.SitePermissions
 import dev.agentbrowser.prompt.PagePromptDelegate
+import dev.agentbrowser.history.BrowsingHistory
+import dev.agentbrowser.history.HistoryRepository
 import dev.agentbrowser.passwords.LoginRepository
 import dev.agentbrowser.settings.AppSettings
 import dev.agentbrowser.settings.SecretStore
@@ -47,6 +49,8 @@ class App : Application() {
     val bookmarks: BookmarkRepository by lazy { BookmarkRepository(database) }
     val siteIcons: SiteIcons by lazy { SiteIcons(File(filesDir, "site-icons")) }
     val logins: LoginRepository by lazy { LoginRepository(database, secrets) }
+    /** Pages visited in normal tabs, for the history screen and the address bar's suggestions. */
+    val history: HistoryRepository by lazy { HistoryRepository(database) }
     val loginPrompts = LoginPromptDelegate()
     /** Pages asking for the camera, the microphone, the user's location: what the user is asked, and when. */
     val sitePermissions = SitePermissions(scope)
@@ -66,6 +70,13 @@ class App : Application() {
             controller.promptDelegate = pagePrompts
             pagePrompts.addressOf = { session -> controller.tabs.value.firstOrNull { it.session === session }?.url?.value }
             controller.permissionDelegate = sitePermissions
+            controller.historyDelegate = BrowsingHistory(history, scope)
+            controller.onTitleChange = { tab, title ->
+                if (!tab.private) {
+                    val url = tab.url.value
+                    scope.launch { history.setTitle(url, title) }
+                }
+            }
             controller.strings = settings::strings
             controller.onPageLoaded = { tab -> translations.onPageLoaded(tab) }
             // Reading one of X's answers can take a moment; the engine's thread does not wait for it.

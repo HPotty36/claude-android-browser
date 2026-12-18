@@ -6,7 +6,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 import dev.agentbrowser.bookmarks.ancestorsOf
 
-/** Bookmarks, their folders, and saved logins. A null [name] gives an in-memory database for tests. */
+/** Bookmarks, their folders, saved logins and history. A null [name] gives an in-memory database for tests. */
 class AppDatabase(context: Context, name: String? = "agentbrowser.db") :
     SQLiteOpenHelper(context.applicationContext, name, null, VERSION) {
 
@@ -31,6 +31,19 @@ class AppDatabase(context: Context, name: String? = "agentbrowser.db") :
                 UNIQUE (origin, username)
             )""",
         )
+        createHistory(db)
+    }
+
+    private fun createHistory(db: SQLiteDatabase) {
+        db.execSQL(
+            """CREATE TABLE history (
+                url TEXT PRIMARY KEY,
+                title TEXT NOT NULL DEFAULT '',
+                visited_at INTEGER NOT NULL,
+                visits INTEGER NOT NULL DEFAULT 1
+            )""",
+        )
+        db.execSQL("CREATE INDEX history_visited_at ON history (visited_at)")
     }
 
     override fun onUpgrade(db: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -45,10 +58,14 @@ class AppDatabase(context: Context, name: String? = "agentbrowser.db") :
                 db.insertWithOnConflict("folders", null, ContentValues().apply { put("path", path) }, SQLiteDatabase.CONFLICT_IGNORE)
             }
         }
+        if (oldVersion < 3) {
+            // Version 3: the pages visited in normal tabs.
+            createHistory(db)
+        }
     }
 
     private companion object {
-        const val VERSION = 2
+        const val VERSION = 3
         const val CREATE_FOLDERS = "CREATE TABLE folders (path TEXT PRIMARY KEY)"
     }
 }

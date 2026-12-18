@@ -10,6 +10,7 @@ import android.util.Log
 import dev.agentbrowser.page.CurrentTabDriver
 import dev.agentbrowser.page.GeckoPageDriver
 import dev.agentbrowser.page.PageDriver
+import dev.agentbrowser.page.await
 import kotlinx.coroutines.CoroutineScope
 import dev.agentbrowser.translate.TranslationState
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -17,6 +18,8 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.MainScope
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -70,12 +73,15 @@ class Tab internal constructor(
     internal val _progress = MutableStateFlow(100)
     internal val _canGoBack = MutableStateFlow(false)
     internal val _canGoForward = MutableStateFlow(false)
+    internal val _fullScreen = MutableStateFlow(false)
     val url: StateFlow<String> = _url
     val title: StateFlow<String> = _title
     /** Page load progress, 0..100; 100 when idle. */
     val progress: StateFlow<Int> = _progress
     val canGoBack: StateFlow<Boolean> = _canGoBack
     val canGoForward: StateFlow<Boolean> = _canGoForward
+    /** Whether the page has something (a video, a game) filling the screen. */
+    val fullScreen: StateFlow<Boolean> = _fullScreen
 
     private val _translation = MutableStateFlow<TranslationState>(TranslationState.Off)
     val translation: StateFlow<TranslationState> = _translation
@@ -173,6 +179,16 @@ class BrowserController(
     /** Called when a web page has finished loading in a tab. */
     var onPageLoaded: ((Tab) -> Unit)? = null
 
+    /** Called when a tab's page names itself, with the page's address and its title. */
+    var onTitleChange: ((Tab, String) -> Unit)? = null
+
+    /** Applied to every tab, present and future: where visits are kept. */
+    var historyDelegate: GeckoSession.HistoryDelegate? = null
+        set(value) {
+            field = value
+            _tabs.value.forEach { it.session.historyDelegate = value }
+        }
+
     private var nextId = 1L
     private var extension: WebExtension? = null
     private var extensionReady = false
@@ -214,6 +230,7 @@ class BrowserController(
     val canGoBack: StateFlow<Boolean> = current.flatMapLatest { it.canGoBack }.stateIn(scope, SharingStarted.Eagerly, false)
     val canGoForward: StateFlow<Boolean> =
         current.flatMapLatest { it.canGoForward }.stateIn(scope, SharingStarted.Eagerly, false)
+    val fullScreen: StateFlow<Boolean> = current.flatMapLatest { it.fullScreen }.stateIn(scope, SharingStarted.Eagerly, false)
 
     val translation: StateFlow<TranslationState> =
         current.flatMapLatest { it.translation }.stateIn(scope, SharingStarted.Eagerly, TranslationState.Off)
@@ -446,6 +463,12 @@ class BrowserController(
         session.contentDelegate = object : GeckoSession.ContentDelegate {
             override fun onTitleChange(session: GeckoSession, title: String?) {
                 tab._title.value = title.orEmpty()
+                if (!title.isNullOrBlank()) onTitleChange?.invoke(tab, title)
+            }
+
+            // A video, a game or a slide show asking for the whole screen, and letting it go.
+            override fun onFullScreen(session: GeckoSession, fullScreen: Boolean) {
+                tab._fullScreen.value = fullScreen
             }
 
             // A right click, or a long press: the link under it gets a menu.
@@ -472,6 +495,7 @@ class BrowserController(
         }
         session.promptDelegate = promptDelegate
         session.permissionDelegate = permissionDelegate
+        session.historyDelegate = historyDelegate
         applyDesktopSite(session)
         attachDriver(tab)
         if (url != null) {
@@ -572,4 +596,26 @@ class BrowserController(
     fun home() = load(HOME_URL)
     fun reload() = _current.value.session.reload()
     fun stop() = _current.value.session.stop()
+
+    /** Gives the screen back from whatever on the page is filling it. */
+    fun exitFullScreen() {
+        _tabs.value.filter { it.fullScreen.value }.forEach { it.session.exitFullScreen() }
+    }
+
+    /**
+     * Finds [text] on the page and shows the next match ([backwards]: the one before); a null [text] moves on from
+     * the last search. Every match is highlighted. Null when the page could not be searched.
+     */
+    suspend fun find(text: String?, backwards: Boolean = false): FindResult? = withContext(Dispatchers.Main) {
+        val finder = _current.value.session.finder
+        finder.displayFlags = GeckoSession.FINDER_DISPLAY_HIGHLIGHT_ALL or GeckoSession.FINDER_DISPLAY_DRAW_LINK_OUTLINE
+        val flags = if (backwards) GeckoSession.FINDER_FIND_BACKWARDS else GeckoSession.FINDER_FIND_FORWARD
+        finder.find(text, flags).await()?.let { FindResult(found = it.found, current = it.current, total = it.total) }
+    }
+
+    /** Takes the highlighting of a search off the page. */
+    fun clearFind() = _current.value.session.finder.clear()
 }
+
+/** Where a search on a page got to: the match shown, of how many; 0 of 0 when there is none. */
+data class FindResult(val found: Boolean, val current: Int, val total: Int)

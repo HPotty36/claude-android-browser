@@ -15,6 +15,11 @@ class ShortcutsTest {
         assertEquals(KeyShortcut.FocusAddress, key(KeyEvent.KEYCODE_F6))
     }
 
+    @Test fun findInPage() {
+        assertEquals(KeyShortcut.Find, key(KeyEvent.KEYCODE_F, ctrl = true))
+        assertEquals(KeyShortcut.Find, key(KeyEvent.KEYCODE_F3))
+    }
+
     @Test fun tabs() {
         assertEquals(KeyShortcut.NewTab, key(KeyEvent.KEYCODE_T, ctrl = true))
         assertEquals(KeyShortcut.CloseTab, key(KeyEvent.KEYCODE_W, ctrl = true))

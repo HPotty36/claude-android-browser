@@ -1,0 +1,96 @@
+package dev.agentbrowser.history
+
+import android.content.ContentValues
+import android.database.Cursor
+import dev.agentbrowser.data.AppDatabase
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.withContext
+
+/** The pages visited in normal tabs, newest first; only the most recent [maxEntries] are kept. */
+class HistoryRepository(private val db: AppDatabase, private val maxEntries: Int = 20_000) {
+    private val _changes = MutableStateFlow(0)
+    /** Goes up whenever the history changes, so a screen showing it knows to read it again. */
+    val changes: StateFlow<Int> = _changes
+
+    private suspend fun <T> io(block: () -> T): T = withContext(Dispatchers.IO) { block() }
+    private fun changed() = _changes.value++
+
+    private fun Cursor.entries(): List<HistoryEntry> = use { c ->
+        buildList { while (c.moveToNext()) add(HistoryEntry(c.getString(0), c.getString(1), c.getLong(2), c.getInt(3))) }
+    }
+
+    /** A visit to [url]: listed again at the top, and counted. */
+    suspend fun record(url: String, at: Long = System.currentTimeMillis()) = io {
+        val database = db.writableDatabase
+        database.beginTransaction()
+        try {
+            database.execSQL("UPDATE history SET visited_at = ?, visits = visits + 1 WHERE url = ?", arrayOf<Any>(at, url))
+            val updated = database.compileStatement("SELECT changes()").simpleQueryForLong()
+            if (updated == 0L) {
+                database.insert("history", null, ContentValues().apply {
+                    put("url", url)
+                    put("visited_at", at)
+                    put("visits", 1)
+                })
+                val count = database.compileStatement("SELECT COUNT(*) FROM history").simpleQueryForLong()
+                if (count > maxEntries) {
+                    database.execSQL(
+                        "DELETE FROM history WHERE url NOT IN (SELECT url FROM history ORDER BY visited_at DESC LIMIT ?)",
+                        arrayOf<Any>(maxEntries),
+                    )
+                }
+            }
+            database.setTransactionSuccessful()
+        } finally {
+            database.endTransaction()
+        }
+        changed()
+    }
+
+    /** The title [url] turned out to have; a page not in the history stays out of it. */
+    suspend fun setTitle(url: String, title: String) = io {
+        val rows = db.writableDatabase.update("history", ContentValues().apply { put("title", title) }, "url = ?", arrayOf(url))
+        if (rows > 0) changed()
+    }
+
+    /** Which of [urls] have been visited, for showing links to them as visited. */
+    suspend fun visited(urls: List<String>): BooleanArray = io {
+        if (urls.isEmpty()) return@io BooleanArray(0)
+        val known = urls.chunked(500).flatMap { part ->
+            val marks = part.joinToString(",") { "?" }
+            db.readableDatabase.rawQuery("SELECT url FROM history WHERE url IN ($marks)", part.toTypedArray()).use { c ->
+                buildList { while (c.moveToNext()) add(c.getString(0)) }
+            }
+        }.toSet()
+        BooleanArray(urls.size) { urls[it] in known }
+    }
+
+    suspend fun recent(limit: Int): List<HistoryEntry> = io {
+        db.readableDatabase.rawQuery(
+            "SELECT url, title, visited_at, visits FROM history ORDER BY visited_at DESC LIMIT ?",
+            arrayOf(limit.toString()),
+        ).entries()
+    }
+
+    /** Pages whose title or address has [query] in it, newest first; letters match whatever their case. */
+    suspend fun search(query: String, limit: Int): List<HistoryEntry> = io {
+        val pattern = "%" + query.trim().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        db.readableDatabase.rawQuery(
+            "SELECT url, title, visited_at, visits FROM history WHERE title LIKE ? ESCAPE '\\' OR url LIKE ? ESCAPE '\\' " +
+                "ORDER BY visited_at DESC LIMIT ?",
+            arrayOf(pattern, pattern, limit.toString()),
+        ).entries()
+    }
+
+    suspend fun delete(url: String) = io {
+        db.writableDatabase.delete("history", "url = ?", arrayOf(url))
+        changed()
+    }
+
+    suspend fun clear() = io {
+        db.writableDatabase.delete("history", null, null)
+        changed()
+    }
+}

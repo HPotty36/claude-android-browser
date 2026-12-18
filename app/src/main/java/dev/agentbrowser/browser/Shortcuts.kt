@@ -3,7 +3,7 @@ package dev.agentbrowser.browser
 import android.view.KeyEvent
 
 /** What a hardware keyboard can ask of the browser. */
-enum class KeyShortcut { FocusAddress, NewTab, CloseTab, NextTab, PreviousTab, Reload, Back, Forward, ToggleBookmark, ToggleClaude, Escape }
+enum class KeyShortcut { FocusAddress, NewTab, CloseTab, NextTab, PreviousTab, Reload, Back, Forward, ToggleBookmark, ToggleClaude, Find, Escape }
 
 /** The shortcut a key press means, or null when the key belongs to the page. They follow desktop browsers. */
 fun shortcutFor(keyCode: Int, ctrl: Boolean, shift: Boolean, alt: Boolean): KeyShortcut? = when {
@@ -16,6 +16,7 @@ fun shortcutFor(keyCode: Int, ctrl: Boolean, shift: Boolean, alt: Boolean): KeyS
         KeyEvent.KEYCODE_R -> KeyShortcut.Reload
         KeyEvent.KEYCODE_D -> KeyShortcut.ToggleBookmark
         KeyEvent.KEYCODE_J -> KeyShortcut.ToggleClaude
+        KeyEvent.KEYCODE_F -> KeyShortcut.Find
         else -> null
     }
     ctrl && shift && !alt -> when (keyCode) {
@@ -32,6 +33,7 @@ fun shortcutFor(keyCode: Int, ctrl: Boolean, shift: Boolean, alt: Boolean): KeyS
     !ctrl && !shift && !alt -> when (keyCode) {
         KeyEvent.KEYCODE_F5 -> KeyShortcut.Reload
         KeyEvent.KEYCODE_F6 -> KeyShortcut.FocusAddress
+        KeyEvent.KEYCODE_F3 -> KeyShortcut.Find
         // A mouse's forward button. Its back button arrives as Back and needs nothing here.
         KeyEvent.KEYCODE_FORWARD -> KeyShortcut.Forward
         KeyEvent.KEYCODE_ESCAPE -> KeyShortcut.Escape

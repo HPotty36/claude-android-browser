@@ -278,6 +278,25 @@ interface Strings {
     val chooseColor: String
     val hexColor: String
     val setTime: String
+
+    // History, finding on a page, sharing, full screen
+    val history: String
+    val noHistory: String
+    val searchHistory: String
+    fun noMatchesFor(query: String): String
+    val clearHistory: String
+    val clearHistoryQuestion: String
+    val today: String
+    val yesterday: String
+    fun dayHeading(date: java.time.LocalDate): String
+    val deleteFromHistory: String
+    val findInPage: String
+    fun findCount(current: Int, total: Int): String
+    val previousMatch: String
+    val nextMatch: String
+    val closeFind: String
+    val sharePage: String
+    val fullScreenHint: String
 }
 
 object En : Strings {
@@ -533,6 +552,25 @@ object En : Strings {
     override val chooseColor = "Choose a colour"
     override val hexColor = "Colour code"
     override val setTime = "Set the time"
+
+    override val history = "History"
+    override val noHistory = "Pages you open in normal tabs show up here. Private tabs leave nothing behind."
+    override val searchHistory = "Search history"
+    override fun noMatchesFor(query: String) = "Nothing in your history matches \u201c$query\u201d"
+    override val clearHistory = "Clear history"
+    override val clearHistoryQuestion = "Clear all of your history?"
+    override val today = "Today"
+    override val yesterday = "Yesterday"
+    override fun dayHeading(date: java.time.LocalDate): String =
+        date.format(java.time.format.DateTimeFormatter.ofPattern("EEE, MMM d, yyyy", java.util.Locale.ENGLISH))
+    override val deleteFromHistory = "Remove from history"
+    override val findInPage = "Find in page"
+    override fun findCount(current: Int, total: Int) = "$current/$total"
+    override val previousMatch = "Previous match"
+    override val nextMatch = "Next match"
+    override val closeFind = "Close find"
+    override val sharePage = "Share page"
+    override val fullScreenHint = "Press back to leave full screen"
 }
 
 object Ko : Strings {
@@ -787,4 +825,23 @@ object Ko : Strings {
     override val chooseColor = "색 선택"
     override val hexColor = "색상 코드"
     override val setTime = "시간 설정"
+
+    override val history = "방문 기록"
+    override val noHistory = "일반 탭에서 연 페이지가 여기에 표시됩니다. 비공개 탭은 기록을 남기지 않습니다."
+    override val searchHistory = "방문 기록 검색"
+    override fun noMatchesFor(query: String) = "\u201c$query\u201d에 맞는 기록이 없습니다"
+    override val clearHistory = "방문 기록 삭제"
+    override val clearHistoryQuestion = "방문 기록을 모두 지울까요?"
+    override val today = "오늘"
+    override val yesterday = "어제"
+    override fun dayHeading(date: java.time.LocalDate): String =
+        date.format(java.time.format.DateTimeFormatter.ofPattern("yyyy년 M월 d일 (E)", java.util.Locale.KOREAN))
+    override val deleteFromHistory = "기록에서 삭제"
+    override val findInPage = "페이지에서 찾기"
+    override fun findCount(current: Int, total: Int) = "$current/$total"
+    override val previousMatch = "이전 결과"
+    override val nextMatch = "다음 결과"
+    override val closeFind = "찾기 닫기"
+    override val sharePage = "페이지 공유"
+    override val fullScreenHint = "뒤로 가기를 누르면 전체 화면에서 나갑니다"
 }

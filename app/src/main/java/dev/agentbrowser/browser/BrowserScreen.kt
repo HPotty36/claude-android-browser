@@ -79,6 +79,19 @@ import androidx.compose.material3.TextButton
 import android.app.Activity
 import android.view.View
 import android.widget.Toast
+import android.content.Intent
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.FindInPage
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import dev.agentbrowser.history.Suggestion
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
@@ -160,6 +173,8 @@ fun BrowserScreen(
     xVideos: XVideos,
     onSaveVideo: (name: String, url: String) -> Unit,
     onDownloads: () -> Unit,
+    onHistory: () -> Unit = {},
+    suggestionsFor: suspend (String) -> List<Suggestion> = { emptyList() },
     modifier: Modifier = Modifier,
 ) {
     val url by controller.url.collectAsState()
@@ -237,6 +252,17 @@ fun BrowserScreen(
     // The address being typed, or null while the bar only shows where the page is.
     val addressEditState = remember { mutableStateOf<TextFieldValue?>(null) }
     var addressEdit by addressEditState
+    // What is being looked for on the page, or null while the bar shows the address.
+    val findState = remember { mutableStateOf<TextFieldValue?>(null) }
+    var finding by findState
+    val findNext = remember { Channel<Boolean>(Channel.CONFLATED) }
+    // A search belongs to the page it was made on.
+    LaunchedEffect(url, tab.id) {
+        if (finding != null) {
+            finding = null
+            controller.clearFind()
+        }
+    }
     // The page's view, so the keyboard can be handed back to the page.
     var pageView by remember { mutableStateOf<GeckoView?>(null) }
     val chatFocus = remember { Channel<Unit>(Channel.CONFLATED) }
@@ -262,6 +288,11 @@ fun BrowserScreen(
                     addressEdit = TextFieldValue("")
                 }
                 KeyShortcut.Escape -> when {
+                    finding != null -> {
+                        finding = null
+                        controller.clearFind()
+                        pageView?.requestFocus()
+                    }
                     addressEdit != null -> {
                         addressEdit = null
                         pageView?.requestFocus()
@@ -283,6 +314,11 @@ fun BrowserScreen(
                 KeyShortcut.ToggleClaude -> {
                     chatOpen = !chatOpen
                     if (chatOpen) chatFocus.trySend(Unit) else pageView?.requestFocus()
+                }
+                KeyShortcut.Find -> if (finding == null) {
+                    if (!onStartPage) finding = TextFieldValue("")
+                } else {
+                    findNext.trySend(false)
                 }
             }
         }
@@ -346,6 +382,10 @@ fun BrowserScreen(
                 isBookmarked = isBookmarked,
                 updateAvailable = updateAvailable,
                 addressEdit = addressEditState,
+                finding = findState,
+                findNext = findNext,
+                suggestionsFor = suggestionsFor,
+                onHistory = onHistory,
                 translation = translation,
                 onTranslate = { if (!onTranslate()) Toast.makeText(context, s.translateNeedsKey, Toast.LENGTH_SHORT).show() },
                 onShowOriginal = onShowOriginal,
@@ -361,16 +401,21 @@ fun BrowserScreen(
         }
     }
 
+    // A video filling the screen takes the bar and the panels away with it; back gives them back.
+    val fullScreen by controller.fullScreen.collectAsState()
+    BackHandler(enabled = fullScreen) { controller.exitFullScreen() }
+    LaunchedEffect(fullScreen) { if (fullScreen) Toast.makeText(context, s.fullScreenHint, Toast.LENGTH_SHORT).show() }
+
     BoxWithConstraints(modifier.fillMaxSize()) {
         // A wide window (a monitor, a tablet, a phone on its side) keeps the page whole and puts Claude beside it.
-        val side = panelBeside(maxWidth.value, maxHeight.value) && chatOpen && !chatExpanded
+        val side = panelBeside(maxWidth.value, maxHeight.value) && chatOpen && !chatExpanded && !fullScreen
         val sideWidth = sidePanelWidth(maxWidth.value).dp
         // The bar floats over the page instead of taking a strip of its own, on a phone as on a wide window, so
         // the page fills the screen round it and under the navigation bar.
-        val floatBar = !fullChat
+        val floatBar = !fullChat && !fullScreen
         val barHeight = with(LocalDensity.current) { barPx.toDp() }
-        val bottomPanel = chatOpen && !side
-        val strip = agentRunning && !chatOpen
+        val bottomPanel = chatOpen && !side && !fullScreen
+        val strip = agentRunning && !chatOpen && !fullScreen
         // The lowest thing in the column makes room for a floating bar; when that is the page, the page is told.
         val pageAtFoot = !bottomPanel && !strip && pendingConfirm == null
         val pageUnderBar = if (floatBar && pageAtFoot) barPx else 0
@@ -463,6 +508,10 @@ private fun CommandBar(
     isBookmarked: Boolean,
     updateAvailable: Boolean,
     addressEdit: MutableState<TextFieldValue?>,
+    finding: MutableState<TextFieldValue?>,
+    findNext: Channel<Boolean>,
+    suggestionsFor: suspend (String) -> List<Suggestion>,
+    onHistory: () -> Unit,
     translation: TranslationState,
     onTranslate: () -> Unit,
     onShowOriginal: () -> Unit,
@@ -492,7 +541,13 @@ private fun CommandBar(
     val colors = MaterialTheme.colorScheme
     val s = LocalStrings.current
 
+    var find by finding
     BackHandler(enabled = editing != null) { editing = null }
+    BackHandler(enabled = find != null && editing == null) {
+        find = null
+        controller.clearFind()
+    }
+    val context = LocalContext.current
     if (tabsOpen) TabsSheet(controller, onDismiss = { tabsOpen = false })
     // The post this page shows, once X has sent the page its video.
     val xVersion by xVideos.version.collectAsState()
@@ -517,7 +572,43 @@ private fun CommandBar(
                 // The page takes the keyboard, so the arrows and the space bar scroll it straight away.
                 onPageFocus()
             }
+            val searching = find
             if (draft != null) {
+                // Pages that match what is typed, from bookmarks and the history, above the field.
+                var suggestions by remember { mutableStateOf(emptyList<Suggestion>()) }
+                LaunchedEffect(draft.text) {
+                    delay(80)
+                    suggestions = suggestionsFor(draft.text)
+                }
+                if (suggestions.isNotEmpty() && draft.text.isNotBlank()) {
+                    Column(Modifier.fillMaxWidth().heightIn(max = 280.dp).verticalScroll(rememberScrollState())) {
+                        suggestions.forEach { suggestion ->
+                            Row(
+                                Modifier.fillMaxWidth().clickable { go(suggestion.url) }.padding(horizontal = 16.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Icon(
+                                    if (suggestion.bookmarked) Icons.Outlined.StarBorder else Icons.Outlined.History,
+                                    contentDescription = null,
+                                    tint = colors.onSurfaceVariant,
+                                    modifier = Modifier.size(18.dp),
+                                )
+                                Spacer(Modifier.width(14.dp))
+                                Column(Modifier.weight(1f)) {
+                                    Text(suggestion.title, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                                    Text(
+                                        displayHost(suggestion.url),
+                                        style = MaterialTheme.typography.bodySmall,
+                                        color = colors.onSurfaceVariant,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
+                                    )
+                                }
+                            }
+                        }
+                    }
+                    HorizontalDivider(color = colors.outlineVariant)
+                }
                 val requester = remember { FocusRequester() }
                 var hadFocus by remember { mutableStateOf(false) }
                 LaunchedEffect(Unit) { requester.requestFocus() }
@@ -545,6 +636,18 @@ private fun CommandBar(
                         IconButton(onClick = { editing = TextFieldValue("") }) {
                             Icon(Icons.Filled.Close, contentDescription = s.clear, tint = colors.onSurfaceVariant)
                         }
+                    },
+                )
+            } else if (searching != null) {
+                FindRow(
+                    controller = controller,
+                    query = searching,
+                    onQueryChange = { find = it },
+                    next = findNext,
+                    onClose = {
+                        find = null
+                        controller.clearFind()
+                        onPageFocus()
                     },
                 )
             } else {
@@ -750,7 +853,19 @@ private fun CommandBar(
                             }
                         }
                         if (xPost != null) item(s.saveVideo, Icons.Outlined.Download) { savingVideo = true }
+                        item(s.findInPage, Icons.Outlined.FindInPage, enabled = !onStartPage) {
+                            editing = null
+                            find = TextFieldValue("")
+                        }
+                        item(s.sharePage, Icons.Outlined.Share, enabled = !onStartPage) {
+                            val send = Intent(Intent.ACTION_SEND)
+                                .setType("text/plain")
+                                .putExtra(Intent.EXTRA_TEXT, url)
+                                .putExtra(Intent.EXTRA_SUBJECT, controller.title.value)
+                            runCatching { context.startActivity(Intent.createChooser(send, null)) }
+                        }
                         item(s.bookmarks, Icons.Outlined.Bookmarks, action = onBookmarks)
+                        item(s.history, Icons.Outlined.History, action = onHistory)
                         item(s.downloads, Icons.Outlined.Download, action = onDownloads)
                         item(s.home, Icons.Outlined.Home, enabled = !onStartPage, action = controller::home)
                         item(s.settings, Icons.Outlined.Settings, action = onSettings)
@@ -759,6 +874,71 @@ private fun CommandBar(
             }
         }
     }
+    }
+}
+
+/**
+ * The bar while looking for text on the page: what to find, which match is shown of how many, and the way to the
+ * next or previous one. Enter goes to the next match. [next] carries requests from the keyboard (true: previous).
+ */
+@Composable
+private fun FindRow(
+    controller: BrowserController,
+    query: TextFieldValue,
+    onQueryChange: (TextFieldValue) -> Unit,
+    next: Channel<Boolean>,
+    onClose: () -> Unit,
+) {
+    val s = LocalStrings.current
+    val colors = MaterialTheme.colorScheme
+    val scope = rememberCoroutineScope()
+    var result by remember { mutableStateOf<FindResult?>(null) }
+    val requester = remember { FocusRequester() }
+    LaunchedEffect(Unit) { requester.requestFocus() }
+    LaunchedEffect(query.text) {
+        if (query.text.isEmpty()) {
+            controller.clearFind()
+            result = null
+        } else {
+            delay(150)
+            result = controller.find(query.text)
+        }
+    }
+    fun step(backwards: Boolean) {
+        if (query.text.isEmpty()) return
+        scope.launch { result = controller.find(null, backwards) }
+    }
+    LaunchedEffect(next) { for (backwards in next) step(backwards) }
+    Row(Modifier.fillMaxWidth().height(48.dp).padding(start = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+        PillField(
+            value = query,
+            onValueChange = { value ->
+                if ('\n' in value.text) step(false) else onQueryChange(value)
+            },
+            placeholder = s.findInPage,
+            minHeight = 40.dp,
+            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
+            keyboardActions = KeyboardActions(onSearch = { step(false) }),
+            modifier = Modifier.weight(1f).focusRequester(requester),
+        )
+        val shown = result
+        if (shown != null && query.text.isNotEmpty()) {
+            Text(
+                s.findCount(if (shown.total == 0) 0 else shown.current, shown.total),
+                style = MaterialTheme.typography.labelLarge,
+                color = if (shown.total == 0) colors.error else colors.onSurfaceVariant,
+                modifier = Modifier.padding(horizontal = 6.dp),
+            )
+        }
+        IconButton(onClick = { step(true) }, enabled = (shown?.total ?: 0) > 0) {
+            Icon(Icons.Filled.KeyboardArrowUp, contentDescription = s.previousMatch)
+        }
+        IconButton(onClick = { step(false) }, enabled = (shown?.total ?: 0) > 0) {
+            Icon(Icons.Filled.KeyboardArrowDown, contentDescription = s.nextMatch)
+        }
+        IconButton(onClick = onClose) {
+            Icon(Icons.Filled.Close, contentDescription = s.closeFind, tint = colors.onSurfaceVariant)
+        }
     }
 }
 
