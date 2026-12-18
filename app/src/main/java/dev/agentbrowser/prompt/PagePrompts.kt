@@ -4,7 +4,9 @@ import android.content.Context
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.webkit.MimeTypeMap
+import java.util.WeakHashMap
 import dev.agentbrowser.passwords.LoginPromptDelegate
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
@@ -36,6 +38,18 @@ sealed class PagePrompt(
 ) {
     internal var done: (PagePrompt) -> Unit = {}
     private val answered = AtomicBoolean(false)
+
+    /** Set when the page has shown dialog after dialog: stops the rest of them from this page. */
+    internal var stopper: (() -> Unit)? = null
+
+    /** Whether the user is offered to stop this page's dialogs. */
+    val canStopPage: Boolean get() = stopper != null
+
+    /** Answers no, and no more alerts, confirms or prompts from this page reach the user until it changes. */
+    fun stopPage() {
+        stopper?.invoke()
+        dismiss()
+    }
 
     /** The heading the engine gave, if any: a shared page's title, say. */
     protected val title: String? get() = base.title?.takeIf { it.isNotBlank() }
@@ -223,14 +237,48 @@ class PagePromptDelegate(private val logins: LoginPromptDelegate) : PromptDelega
         return result
     }
 
+    /** A page's run of alerts, confirms and prompts, and the address it was on when the user stopped them. */
+    private class Streak(var count: Int = 0, var answeredAt: Long? = null, var stoppedOn: String? = null)
+    private val streaks = WeakHashMap<GeckoSession, Streak>()
+
+    /**
+     * [ask] for an alert, a confirm or a prompt: answered no at once while the user has stopped this page's
+     * dialogs, and offering to stop them once the page shows them one after another.
+     */
+    private inline fun dialog(
+        session: GeckoSession,
+        base: BasePrompt,
+        make: (GeckoResult<PromptResponse>) -> PagePrompt,
+    ): GeckoResult<PromptResponse> {
+        val address = addressOf(session)
+        val streak = streaks.getOrPut(session) { Streak() }
+        if (streak.stoppedOn != null) {
+            if (streak.stoppedOn == address) return GeckoResult.fromValue(base.dismiss())
+            streak.stoppedOn = null
+        }
+        streak.count = nextStreak(streak.count, streak.answeredAt, SystemClock.elapsedRealtime())
+        val result = GeckoResult<PromptResponse>()
+        val prompt = make(result)
+        if (offersToStop(streak.count)) prompt.stopper = { streak.stoppedOn = address ?: "" }
+        show(prompt, base)
+        val finished = prompt.done
+        prompt.done = { answered ->
+            streak.answeredAt = SystemClock.elapsedRealtime()
+            finished(answered)
+        }
+        return result
+    }
+
     override fun onAlertPrompt(session: GeckoSession, prompt: PromptDelegate.AlertPrompt) =
-        ask(prompt) { PagePrompt.Message(session, siteOf(session), prompt.message.orEmpty(), prompt, it) }
+        dialog(session, prompt) { PagePrompt.Message(session, siteOf(session), prompt.message.orEmpty(), prompt, it) }
 
     override fun onButtonPrompt(session: GeckoSession, prompt: PromptDelegate.ButtonPrompt) =
-        ask(prompt) { PagePrompt.Question(session, siteOf(session), prompt.message.orEmpty(), prompt, it) }
+        dialog(session, prompt) { PagePrompt.Question(session, siteOf(session), prompt.message.orEmpty(), prompt, it) }
 
     override fun onTextPrompt(session: GeckoSession, prompt: PromptDelegate.TextPrompt) =
-        ask(prompt) { PagePrompt.Input(session, siteOf(session), prompt.message.orEmpty(), prompt.defaultValue.orEmpty(), prompt, it) }
+        dialog(session, prompt) {
+            PagePrompt.Input(session, siteOf(session), prompt.message.orEmpty(), prompt.defaultValue.orEmpty(), prompt, it)
+        }
 
     override fun onAuthPrompt(session: GeckoSession, prompt: PromptDelegate.AuthPrompt): GeckoResult<PromptResponse> {
         val options = prompt.authOptions

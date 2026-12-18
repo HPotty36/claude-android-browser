@@ -20,6 +20,7 @@ import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Before
 import org.junit.Test
@@ -49,6 +50,7 @@ class PagePromptsDeviceTest {
             <button aria-label="confirm" onclick="out('confirm ' + confirm('sure?'))">C</button>
             <button aria-label="prompt" onclick="out('prompt ' + prompt('name?', 'x'))">P</button>
             <button aria-label="popup" onclick="setTimeout(() => window.open('/buttons?popup'), 0)">W</button>
+            <button aria-label="nag" onclick="for (let i = 1; i <= 6; i++) alert('nag ' + i); out('nagging over')">N</button>
             """,
         ),
         "/select" to page(
@@ -189,6 +191,23 @@ class PagePromptsDeviceTest {
         assertTrue(box.needsUsername)
         box.submit("u", "p")
         assertEquals("signed in", said("signed"))
+    }
+
+    @Test fun aPageThatKeepsShowingDialogsCanBeStopped() = runBlocking {
+        load("/buttons")
+        launch { press("nag") }
+        repeat(2) {
+            val nag = asked<PagePrompt.Message>()
+            assertFalse(nag.canStopPage)
+            nag.ok()
+            withTimeout(5_000) { while (app.pagePrompts.prompts.value.firstOrNull() === nag) delay(50) }
+        }
+        val third = asked<PagePrompt.Message>()
+        assertEquals("nag 3", third.message)
+        assertTrue(third.canStopPage)
+        third.stopPage()
+        assertEquals("nagging over", said("nagging"))
+        assertEquals(emptyList<PagePrompt>(), app.pagePrompts.prompts.value)
     }
 
     @Test fun aWindowThePageOpensByItselfWaitsForTheUser() = runBlocking {

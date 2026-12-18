@@ -258,6 +258,7 @@ interface Strings {
 
     // Questions a page puts to the user
     fun pageSays(site: String): String
+    val stopDialogs: String
     fun signInTo(site: String): String
     val username: String
     val password: String
@@ -532,6 +533,7 @@ object En : Strings {
     override val permissionOffInAndroid = "This is turned off for Agentic Browser in Android settings"
 
     override fun pageSays(site: String) = if (site.isEmpty()) "This page says" else "$site says"
+    override val stopDialogs = "Stop this page's dialogs"
     override fun signInTo(site: String) = "Sign in to $site"
     override val username = "Username"
     override val password = "Password"
@@ -805,6 +807,7 @@ object Ko : Strings {
     override val permissionOffInAndroid = "안드로이드 설정에서 이 앱의 권한이 꺼져 있습니다"
 
     override fun pageSays(site: String) = if (site.isEmpty()) "이 페이지의 메시지" else "${site}의 메시지"
+    override val stopDialogs = "이 페이지 대화 상자 그만 보기"
     override fun signInTo(site: String) = "${site}에 로그인"
     override val username = "사용자 이름"
     override val password = "비밀번호"

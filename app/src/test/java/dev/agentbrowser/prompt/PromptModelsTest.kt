@@ -94,4 +94,14 @@ class PromptModelsTest {
         assertNull(normalizeColor("#12345"))
         assertNull(normalizeColor("blue"))
     }
+
+    // A page showing dialog after dialog, each straight after the last was answered, builds a streak; a pause ends it.
+    @Test fun dialogsInQuickSuccessionMakeAStreak() {
+        assertEquals(1, nextStreak(previous = 0, lastAnsweredAt = null, now = 10_000))
+        assertEquals(2, nextStreak(previous = 1, lastAnsweredAt = 9_500, now = 10_000))
+        assertEquals(3, nextStreak(previous = 2, lastAnsweredAt = 9_000, now = 10_000))
+        assertEquals(1, nextStreak(previous = 5, lastAnsweredAt = 5_000, now = 10_000))
+        assertEquals(false, offersToStop(2))
+        assertEquals(true, offersToStop(3))
+    }
 }

@@ -128,3 +128,16 @@ fun normalizeColor(input: String): String? {
     val six = if (digits.length == 3) digits.map { "$it$it" }.joinToString("") else digits
     return "#$six"
 }
+
+/** How soon after one dialog is answered the next still counts as the same run of them. */
+private const val STREAK_GAP_MS = 2_000L
+
+/**
+ * How many dialogs in a row a page has shown once it shows another at [now]: one more when the last was answered
+ * moments ago, otherwise a new run. A page that keeps showing them would leave the user no way out.
+ */
+fun nextStreak(previous: Int, lastAnsweredAt: Long?, now: Long): Int =
+    if (lastAnsweredAt != null && now - lastAnsweredAt < STREAK_GAP_MS) previous + 1 else 1
+
+/** From the third dialog in a row, the user is offered to stop the page's dialogs. */
+fun offersToStop(streak: Int): Boolean = streak >= 3

@@ -109,6 +109,7 @@ private fun MessageDialog(prompt: PagePrompt.Message) {
         title = { Heading(prompt) },
         text = { Body(prompt.message) },
         confirmButton = { TextButton(onClick = prompt::ok) { Text(s.ok) } },
+        dismissButton = { StopButton(prompt) },
     )
 }
 
@@ -120,7 +121,12 @@ private fun QuestionDialog(prompt: PagePrompt.Question) {
         title = { Heading(prompt) },
         text = { Body(prompt.message) },
         confirmButton = { TextButton(onClick = { prompt.answer(true) }) { Text(s.ok) } },
-        dismissButton = { TextButton(onClick = { prompt.answer(false) }) { Text(s.cancel) } },
+        dismissButton = {
+            Row {
+                StopButton(prompt)
+                TextButton(onClick = { prompt.answer(false) }) { Text(s.cancel) }
+            }
+        },
     )
 }
 
@@ -138,8 +144,19 @@ private fun InputDialog(prompt: PagePrompt.Input) {
             }
         },
         confirmButton = { TextButton(onClick = { prompt.submit(text) }) { Text(s.ok) } },
-        dismissButton = { TextButton(onClick = prompt::dismiss) { Text(s.cancel) } },
+        dismissButton = {
+            Row {
+                StopButton(prompt)
+                TextButton(onClick = prompt::dismiss) { Text(s.cancel) }
+            }
+        },
     )
+}
+
+/** Offered once a page shows dialog after dialog: the way out of a page that would never stop. */
+@Composable
+private fun StopButton(prompt: PagePrompt) {
+    if (prompt.canStopPage) TextButton(onClick = prompt::stopPage) { Text(LocalStrings.current.stopDialogs) }
 }
 
 @Composable
