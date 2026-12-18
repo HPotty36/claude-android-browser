@@ -5,6 +5,16 @@
     <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
     <!-- Shows how far a download has got, and when it is done. -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- For pages that ask for them (a video call, an online exam's camera check, a map), each time the user
+         allows it: the camera, the microphone and where the phone is. -->
+    <uses-permission android:name="android.permission.CAMERA" />
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
+    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" />
+    <uses-feature android:name="android.hardware.camera.any" android:required="false" />
+    <uses-feature android:name="android.hardware.microphone" android:required="false" />
+    <uses-feature android:name="android.hardware.location" android:required="false" />
     <application
         android:name=".App"
         android:icon="@mipmap/ic_launcher"

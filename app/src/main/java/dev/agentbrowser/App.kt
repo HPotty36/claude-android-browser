@@ -17,6 +17,7 @@ import dev.agentbrowser.chat.ChatViewModel
 import dev.agentbrowser.data.AppDatabase
 import dev.agentbrowser.passwords.GeckoLoginStorage
 import dev.agentbrowser.passwords.LoginPromptDelegate
+import dev.agentbrowser.site.SitePermissions
 import dev.agentbrowser.passwords.LoginRepository
 import dev.agentbrowser.settings.AppSettings
 import dev.agentbrowser.settings.SecretStore
@@ -46,6 +47,8 @@ class App : Application() {
     val siteIcons: SiteIcons by lazy { SiteIcons(File(filesDir, "site-icons")) }
     val logins: LoginRepository by lazy { LoginRepository(database, secrets) }
     val loginPrompts = LoginPromptDelegate()
+    /** Pages asking for the camera, the microphone, the user's location: what the user is asked, and when. */
+    val sitePermissions = SitePermissions(scope)
 
     /** One GeckoRuntime per process, so the controller lives with the application. */
     val browser: BrowserController by lazy {
@@ -58,6 +61,7 @@ class App : Application() {
         ).also { controller ->
             controller.runtime.autocompleteStorageDelegate = GeckoLoginStorage(logins, scope)
             controller.promptDelegate = loginPrompts
+            controller.permissionDelegate = sitePermissions
             controller.strings = settings::strings
             controller.onPageLoaded = { tab -> translations.onPageLoaded(tab) }
             // Reading one of X's answers can take a moment; the engine's thread does not wait for it.

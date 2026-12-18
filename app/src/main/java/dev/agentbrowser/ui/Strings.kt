@@ -239,6 +239,22 @@ interface Strings {
     fun downloadFinished(name: String): String
     fun downloadDidNotFinish(name: String): String
     fun videoNumber(number: Int): String
+
+    // A page asking for the camera, the microphone, the user's location
+    fun asksForCamera(site: String): String
+    fun asksForMicrophone(site: String): String
+    fun asksForCameraAndMicrophone(site: String): String
+    fun asksForLocation(site: String): String
+    fun asksForStorage(site: String): String
+    fun asksForLocalNetwork(site: String): String
+    fun shownInside(site: String): String
+    val frontCamera: String
+    val backCamera: String
+    fun cameraNumber(number: Int): String
+    val alsoMicrophone: String
+    val permissionAllow: String
+    val permissionBlock: String
+    val permissionOffInAndroid: String
 }
 
 object En : Strings {
@@ -457,6 +473,21 @@ object En : Strings {
     override fun downloadFinished(name: String) = "Saved $name"
     override fun downloadDidNotFinish(name: String) = "Could not download $name"
     override fun videoNumber(number: Int) = "Video $number"
+
+    override fun asksForCamera(site: String) = "$site wants to use your camera"
+    override fun asksForMicrophone(site: String) = "$site wants to use your microphone"
+    override fun asksForCameraAndMicrophone(site: String) = "$site wants to use your camera and microphone"
+    override fun asksForLocation(site: String) = "$site wants to know your location"
+    override fun asksForStorage(site: String) = "$site wants to use its cookies and saved data on this page"
+    override fun asksForLocalNetwork(site: String) = "$site wants to reach devices on your network"
+    override fun shownInside(site: String) = "Shown inside $site"
+    override val frontCamera = "Front camera"
+    override val backCamera = "Back camera"
+    override fun cameraNumber(number: Int) = "Camera $number"
+    override val alsoMicrophone = "Microphone too"
+    override val permissionAllow = "Allow"
+    override val permissionBlock = "Block"
+    override val permissionOffInAndroid = "This is turned off for Agentic Browser in Android settings"
 }
 
 object Ko : Strings {
@@ -674,4 +705,19 @@ object Ko : Strings {
     override fun downloadFinished(name: String) = "저장함: $name"
     override fun downloadDidNotFinish(name: String) = "받지 못함: $name"
     override fun videoNumber(number: Int) = "영상 $number"
+
+    override fun asksForCamera(site: String) = "${site}에서 카메라를 사용하려고 합니다"
+    override fun asksForMicrophone(site: String) = "${site}에서 마이크를 사용하려고 합니다"
+    override fun asksForCameraAndMicrophone(site: String) = "${site}에서 카메라와 마이크를 사용하려고 합니다"
+    override fun asksForLocation(site: String) = "${site}에서 내 위치를 확인하려고 합니다"
+    override fun asksForStorage(site: String) = "${site}에서 이 페이지 안에서 쿠키와 저장된 데이터를 사용하려고 합니다"
+    override fun asksForLocalNetwork(site: String) = "${site}에서 내 네트워크의 기기에 접근하려고 합니다"
+    override fun shownInside(site: String) = "${site} 페이지 안에 표시된 내용입니다"
+    override val frontCamera = "전면 카메라"
+    override val backCamera = "후면 카메라"
+    override fun cameraNumber(number: Int) = "카메라 $number"
+    override val alsoMicrophone = "마이크도 허용"
+    override val permissionAllow = "허용"
+    override val permissionBlock = "차단"
+    override val permissionOffInAndroid = "안드로이드 설정에서 이 앱의 권한이 꺼져 있습니다"
 }

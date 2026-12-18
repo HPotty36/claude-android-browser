@@ -155,6 +155,13 @@ class BrowserController(
             _tabs.value.forEach { it.session.promptDelegate = value }
         }
 
+    /** Applied to every tab, present and future. */
+    var permissionDelegate: GeckoSession.PermissionDelegate? = null
+        set(value) {
+            field = value
+            _tabs.value.forEach { it.session.permissionDelegate = value }
+        }
+
     private val _contextLink = MutableStateFlow<String?>(null)
     /** The link the user asked a menu for, until they answer it. */
     val contextLink: StateFlow<String?> = _contextLink
@@ -464,6 +471,7 @@ class BrowserController(
             }
         }
         session.promptDelegate = promptDelegate
+        session.permissionDelegate = permissionDelegate
         applyDesktopSite(session)
         attachDriver(tab)
         if (url != null) {

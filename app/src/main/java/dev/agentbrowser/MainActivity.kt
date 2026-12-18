@@ -60,6 +60,13 @@ import androidx.compose.ui.platform.LocalContext
 import dev.agentbrowser.download.DownloadEvent
 import dev.agentbrowser.download.DownloadsScreen
 import dev.agentbrowser.download.SHOW_DOWNLOADS
+import dev.agentbrowser.site.SiteAskDialog
+import dev.agentbrowser.site.androidGranted
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /** Whether this run of the app has already asked to show notifications; once is enough. */
 private var notifyAsked = false
@@ -71,10 +78,43 @@ class MainActivity : ComponentActivity() {
     /** Counts taps on a download's notification, which ask for the list of downloads. */
     private val downloadsAsked = MutableStateFlow(0)
 
+    /** Android's answer to what was asked for last, while its question is on screen. */
+    private var androidAnswer: CompletableDeferred<Map<String, Boolean>>? = null
+    private val androidAsking = Mutex()
+    private val askAndroid = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
+        androidAnswer?.complete(results)
+        androidAnswer = null
+    }
+
+    /**
+     * Asks Android for what a page needs the app to have (the camera for a video call, the location for a map),
+     * one question at a time; what the app already has is not asked for again. Android stops showing its
+     * question once the user has said no twice, so then the user is told where to turn it back on.
+     */
+    private val requestAndroid: suspend (Array<String>) -> Boolean = { wanted ->
+        androidAsking.withLock {
+            withContext(Dispatchers.Main) {
+                val missing = wanted.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
+                if (missing.isEmpty()) return@withContext true
+                val answer = CompletableDeferred<Map<String, Boolean>>()
+                androidAnswer = answer
+                askAndroid.launch(missing.toTypedArray())
+                val results = answer.await()
+                val granted = androidGranted(results) || missing.size < wanted.size
+                if (!granted && !isFinishing && missing.none { shouldShowRequestPermissionRationale(it) }) {
+                    val app = application as App
+                    Toast.makeText(this@MainActivity, app.settings.strings().permissionOffInAndroid, Toast.LENGTH_LONG).show()
+                }
+                granted
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
         val app = application as App
+        app.sitePermissions.requestAndroid = requestAndroid
         if (savedInstanceState == null) {
             openLink(intent)
             app.scope.launch { app.updater.checkIfDue(System.currentTimeMillis()) }
@@ -198,6 +238,11 @@ class MainActivity : ComponentActivity() {
                                     onSaveVideo = { name, address -> app.downloads.fetch(address, name, "video/mp4") },
                                     onDownloads = { screen = "downloads" },
                                 )
+                                // A page asking for the camera, the microphone or the user's location, one at a time.
+                                val siteAsks by app.sitePermissions.asks.collectAsState()
+                                val openTabs by app.browser.tabs.collectAsState()
+                                LaunchedEffect(openTabs, siteAsks) { app.sitePermissions.dropAllBut(openTabs.map { it.session }) }
+                                siteAsks.firstOrNull()?.let { SiteAskDialog(it) }
                                 if (bookmarkDialog) {
                                     val existing = bookmarks.firstOrNull { it.url == url }
                                     val folders by app.bookmarks.folders.collectAsState()
@@ -232,6 +277,15 @@ class MainActivity : ComponentActivity() {
               }
             }
         }
+    }
+
+    override fun onDestroy() {
+        // A question left open would keep the page waiting; it is answered no, and the next screen asks anew.
+        androidAnswer?.complete(emptyMap())
+        androidAnswer = null
+        val permissions = (application as App).sitePermissions
+        if (permissions.requestAndroid === requestAndroid) permissions.requestAndroid = null
+        super.onDestroy()
     }
 
     override fun onNewIntent(intent: Intent) {
