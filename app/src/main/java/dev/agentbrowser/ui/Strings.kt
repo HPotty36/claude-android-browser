@@ -251,7 +251,8 @@ interface Strings {
     val frontCamera: String
     val backCamera: String
     fun cameraNumber(number: Int): String
-    val alsoMicrophone: String
+    fun requestedByPart(site: String): String
+    val blockLasts: String
     val permissionAllow: String
     val permissionBlock: String
     val permissionOffInAndroid: String
@@ -521,13 +522,14 @@ object En : Strings {
     override fun asksForMicrophone(site: String) = "$site wants to use your microphone"
     override fun asksForCameraAndMicrophone(site: String) = "$site wants to use your camera and microphone"
     override fun asksForLocation(site: String) = "$site wants to know your location"
-    override fun asksForStorage(site: String) = "$site wants to use its cookies and saved data on this page"
+    override fun asksForStorage(site: String) = "$site wants to use its cookies and saved data"
     override fun asksForLocalNetwork(site: String) = "$site wants to reach devices on your network"
     override fun shownInside(site: String) = "Shown inside $site"
     override val frontCamera = "Front camera"
     override val backCamera = "Back camera"
     override fun cameraNumber(number: Int) = "Camera $number"
-    override val alsoMicrophone = "Microphone too"
+    override fun requestedByPart(site: String) = "$site, shown inside the page, made the request"
+    override val blockLasts = "Once blocked, it is not asked again until you reload the page"
     override val permissionAllow = "Allow"
     override val permissionBlock = "Block"
     override val permissionOffInAndroid = "This is turned off for Agentic Browser in Android settings"
@@ -795,13 +797,14 @@ object Ko : Strings {
     override fun asksForMicrophone(site: String) = "${site}에서 마이크를 사용하려고 합니다"
     override fun asksForCameraAndMicrophone(site: String) = "${site}에서 카메라와 마이크를 사용하려고 합니다"
     override fun asksForLocation(site: String) = "${site}에서 내 위치를 확인하려고 합니다"
-    override fun asksForStorage(site: String) = "${site}에서 이 페이지 안에서 쿠키와 저장된 데이터를 사용하려고 합니다"
+    override fun asksForStorage(site: String) = "${site}에서 쿠키와 저장된 데이터를 사용하려고 합니다"
     override fun asksForLocalNetwork(site: String) = "${site}에서 내 네트워크의 기기에 접근하려고 합니다"
     override fun shownInside(site: String) = "${site} 페이지 안에 표시된 내용입니다"
     override val frontCamera = "전면 카메라"
     override val backCamera = "후면 카메라"
     override fun cameraNumber(number: Int) = "카메라 $number"
-    override val alsoMicrophone = "마이크도 허용"
+    override fun requestedByPart(site: String) = "페이지 안에 표시된 ${site}의 요청입니다"
+    override val blockLasts = "차단하면 새로고침할 때까지 다시 묻지 않습니다"
     override val permissionAllow = "허용"
     override val permissionBlock = "차단"
     override val permissionOffInAndroid = "안드로이드 설정에서 이 앱의 권한이 꺼져 있습니다"

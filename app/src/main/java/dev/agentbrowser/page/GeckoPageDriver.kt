@@ -2,6 +2,7 @@ package dev.agentbrowser.page
 
 import android.graphics.Bitmap
 import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.channels.BufferOverflow
@@ -36,6 +37,8 @@ private const val SCREENSHOT_MAX_SIDE = 1024
 class GeckoPageDriver(
     private val session: GeckoSession,
     private val capture: suspend () -> Bitmap?,
+    /** The questions the page has on screen for the user; it cannot answer while one is open. */
+    private val dialogs: DialogWatch = DialogWatch(),
 ) : PageDriver, TranslatablePage, WebExtension.MessageDelegate, WebExtension.PortDelegate {
 
     private class Pending(val port: WebExtension.Port, val reply: CompletableDeferred<JSONObject?>)
@@ -77,17 +80,23 @@ class GeckoPageDriver(
         data object NoResponse : Reply
     }
 
-    private suspend fun call(cmd: String, args: JSONObject = JSONObject(), timeoutMs: Long = TIMEOUT_MS): Reply =
+    /** Sends the page a command. A question it has on screen for the user stops the clock, unless [waitForUser] is off. */
+    private suspend fun call(
+        cmd: String,
+        args: JSONObject = JSONObject(),
+        timeoutMs: Long = TIMEOUT_MS,
+        waitForUser: Boolean = true,
+    ): Reply =
         withContext(Dispatchers.Main) {
-            val current = withTimeoutOrNull(timeoutMs) { port.filterNotNull().first() }
-                ?: return@withContext Reply.NoResponse
+            suspend fun <T : Any> inTime(block: suspend CoroutineScope.() -> T): T? =
+                if (waitForUser) dialogs.within(timeoutMs, block) else withTimeoutOrNull(timeoutMs, block)
+            val current = inTime { port.filterNotNull().first() } ?: return@withContext Reply.NoResponse
             val id = nextId++
             val reply = CompletableDeferred<JSONObject?>()
             pending[id] = Pending(current, reply)
             try {
                 current.postMessage(JSONObject().put("id", id).put("cmd", cmd).put("args", args))
-                val answered = withTimeoutOrNull(timeoutMs) { Reply.Result(reply.await() ?: return@withTimeoutOrNull Reply.Navigated) }
-                answered ?: Reply.NoResponse
+                inTime<Reply> { reply.await()?.let { Reply.Result(it) } ?: Reply.Navigated } ?: Reply.NoResponse
             } finally {
                 pending.remove(id)
             }
@@ -123,12 +132,23 @@ class GeckoPageDriver(
     override suspend fun elementLabel(ref: Int): String? = info(ref)?.optString("label")
     override suspend fun elementKind(ref: Int): String? = info(ref)?.optString("kind")
 
-    override suspend fun click(ref: Int): ActionResult =
-        toAction(call("click", JSONObject().put("ref", ref))).also { settle() }
+    /** Runs [action] and adds to its result what the page asked the user meanwhile; Claude cannot see that itself. */
+    private suspend fun noting(action: suspend () -> ActionResult): ActionResult {
+        val before = dialogs.shown
+        val result = action()
+        if (dialogs.shown == before || result !is ActionResult.Ok) return result
+        val note = if (dialogs.isOpen) "The page now shows a dialog that only the user can answer." else "The page showed the user a dialog, and they have answered it."
+        return ActionResult.Ok("${result.detail} $note Read the page before doing anything else.".trim())
+    }
 
-    override suspend fun type(ref: Int, text: String, submit: Boolean): ActionResult =
+    override suspend fun click(ref: Int): ActionResult = noting {
+        toAction(call("click", JSONObject().put("ref", ref))).also { settle() }
+    }
+
+    override suspend fun type(ref: Int, text: String, submit: Boolean): ActionResult = noting {
         toAction(call("type", JSONObject().put("ref", ref).put("text", text).put("submit", submit)))
             .also { if (submit) settle() }
+    }
 
     override suspend fun scroll(direction: String): ActionResult =
         toAction(call("scroll", JSONObject().put("direction", direction)))
@@ -152,7 +172,8 @@ class GeckoPageDriver(
     }
 
     override suspend fun highlight(ref: Int?) {
-        call("highlight", JSONObject().put("ref", ref ?: JSONObject.NULL), timeoutMs = 1_000)
+        // Also runs as a task is being stopped, which must not wait for the user to answer the page.
+        call("highlight", JSONObject().put("ref", ref ?: JSONObject.NULL), timeoutMs = 1_000, waitForUser = false)
     }
 
     /** What the page says about its language, and a sample of its text; null when the page does not answer. */

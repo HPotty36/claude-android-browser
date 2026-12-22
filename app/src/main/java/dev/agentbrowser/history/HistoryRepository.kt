@@ -8,6 +8,12 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
 
+/** The most of a title kept; a page can name itself at any length. */
+private const val MAX_TITLE = 300
+
+/** Titles are cut here too: 0.12.0 kept them whole, and Android cannot read back a row that is too large. */
+private const val COLUMNS = "url, substr(title, 1, $MAX_TITLE), visited_at, visits"
+
 /** The pages visited in normal tabs, newest first; only the most recent [maxEntries] are kept. */
 class HistoryRepository(private val db: AppDatabase, private val maxEntries: Int = 20_000) {
     private val _changes = MutableStateFlow(0)
@@ -51,7 +57,7 @@ class HistoryRepository(private val db: AppDatabase, private val maxEntries: Int
 
     /** The title [url] turned out to have; a page not in the history stays out of it. */
     suspend fun setTitle(url: String, title: String) = io {
-        val rows = db.writableDatabase.update("history", ContentValues().apply { put("title", title) }, "url = ?", arrayOf(url))
+        val rows = db.writableDatabase.update("history", ContentValues().apply { put("title", title.take(MAX_TITLE)) }, "url = ?", arrayOf(url))
         if (rows > 0) changed()
     }
 
@@ -69,16 +75,16 @@ class HistoryRepository(private val db: AppDatabase, private val maxEntries: Int
 
     suspend fun recent(limit: Int): List<HistoryEntry> = io {
         db.readableDatabase.rawQuery(
-            "SELECT url, title, visited_at, visits FROM history ORDER BY visited_at DESC LIMIT ?",
+            "SELECT $COLUMNS FROM history ORDER BY visited_at DESC LIMIT ?",
             arrayOf(limit.toString()),
         ).entries()
     }
 
     /** Pages whose title or address has [query] in it, newest first; letters match whatever their case. */
     suspend fun search(query: String, limit: Int): List<HistoryEntry> = io {
-        val pattern = "%" + query.trim().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        val pattern = "%" + query.trim().take(MAX_QUERY).replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
         db.readableDatabase.rawQuery(
-            "SELECT url, title, visited_at, visits FROM history WHERE title LIKE ? ESCAPE '\\' OR url LIKE ? ESCAPE '\\' " +
+            "SELECT $COLUMNS FROM history WHERE title LIKE ? ESCAPE '\\' OR url LIKE ? ESCAPE '\\' " +
                 "ORDER BY visited_at DESC LIMIT ?",
             arrayOf(pattern, pattern, limit.toString()),
         ).entries()

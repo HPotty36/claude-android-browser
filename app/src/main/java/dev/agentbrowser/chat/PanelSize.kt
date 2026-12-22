@@ -34,5 +34,11 @@ fun restPanel(fraction: Float): PanelRest = when {
  */
 fun panelBeside(widthDp: Float, heightDp: Float): Boolean = widthDp >= 720f && widthDp > heightDp
 
+/**
+ * Whether the strip that says Claude is working, with its stop button, is shown over the page. The chat panel has
+ * a stop button of its own, but not while something fills the screen and the panel is out of sight.
+ */
+fun showsRunningStrip(running: Boolean, chatOpen: Boolean, fullScreen: Boolean): Boolean = running && (!chatOpen || fullScreen)
+
 /** The width of the panel when it sits beside the page: never more than 45% of the window, 400dp at most. */
 fun sidePanelWidth(widthDp: Float): Float = minOf(400f, widthDp * 0.45f)

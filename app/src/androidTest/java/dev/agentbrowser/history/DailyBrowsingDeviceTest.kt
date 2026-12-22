@@ -108,4 +108,19 @@ class DailyBrowsingDeviceTest {
         assertFalse(controller.fullScreen.value)
         closeCurrent()
     }
+
+    // Some sites change their address as they are scrolled; stepping through matches scrolls, and must not end the search.
+    @Test fun aPageChangingItsAddressIsStillTheSamePage() = runBlocking {
+        loadIn(private = true)
+        val tab = controller.current.value
+        val pages = tab.pages.value
+        val address = tab.url.value
+        instrumentation.runOnMainSync { tab.session.loadUri("$address#part-2") }
+        withTimeout(10_000) { while (tab.url.value == address) delay(100) }
+        delay(500)
+        assertEquals(pages, tab.pages.value)
+        instrumentation.runOnMainSync { controller.reload() }
+        withTimeout(10_000) { while (tab.pages.value == pages) delay(100) }
+        closeCurrent()
+    }
 }

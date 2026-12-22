@@ -118,7 +118,8 @@ class LivePageTranslationTest {
     @Test fun textScrolledNearIsReportedAndReadOut() = runBlocking {
         translateAll()
         val reported = async(start = CoroutineStart.UNDISPATCHED) { driver.changes.first() }
-        repeat(8) { controller.pageDriver.scroll("down") }
+        // A phone on its side shows half as much of the page, so it takes twice the scrolling.
+        repeat(20) { controller.pageDriver.scroll("down") }
         withTimeout(5_000) { reported.await() }
         assertEquals(listOf("遠くの段落です。"), driver.collect().map { it.text.trim() })
     }

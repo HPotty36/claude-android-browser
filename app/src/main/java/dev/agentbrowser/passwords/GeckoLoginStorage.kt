@@ -1,5 +1,6 @@
 package dev.agentbrowser.passwords
 
+import java.lang.ref.WeakReference
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -49,12 +50,26 @@ class LoginPromptDelegate : PromptDelegate {
     private val _prompt = MutableStateFlow<LoginPrompt?>(null)
     val prompt: StateFlow<LoginPrompt?> = _prompt
 
+    /** The tab the question on screen is from. */
+    private var asking = WeakReference<GeckoSession>(null)
+
+    /** The tab is closing; a question left from it would lie over the next page, with nobody to hear the answer. */
+    fun closed(session: GeckoSession) {
+        if (asking.get() !== session) return
+        when (val left = _prompt.value) {
+            is LoginPrompt.Save -> left.respond(false)
+            is LoginPrompt.Select -> left.respond(null)
+            null -> Unit
+        }
+    }
+
     override fun onLoginSave(
         session: GeckoSession,
         request: PromptDelegate.AutocompleteRequest<Autocomplete.LoginSaveOption>,
     ): GeckoResult<PromptDelegate.PromptResponse>? {
         val option = request.options.firstOrNull() ?: return null
         val result = GeckoResult<PromptDelegate.PromptResponse>()
+        asking = WeakReference(session)
         _prompt.value = LoginPrompt.Save(option.value.origin, option.value.username) { save ->
             _prompt.value = null
             result.complete(if (save) request.confirm(option) else request.dismiss())
@@ -69,6 +84,7 @@ class LoginPromptDelegate : PromptDelegate {
         val options = request.options
         if (options.isEmpty()) return null
         val result = GeckoResult<PromptDelegate.PromptResponse>()
+        asking = WeakReference(session)
         _prompt.value = LoginPrompt.Select(options.map { it.value.username }) { index ->
             _prompt.value = null
             val chosen = index?.let { options.getOrNull(it) }

@@ -19,6 +19,8 @@ import dev.agentbrowser.passwords.GeckoLoginStorage
 import dev.agentbrowser.passwords.LoginPromptDelegate
 import dev.agentbrowser.site.SitePermissions
 import dev.agentbrowser.prompt.PagePromptDelegate
+import dev.agentbrowser.prompt.UploadFiles
+import org.mozilla.geckoview.GeckoSession
 import dev.agentbrowser.history.BrowsingHistory
 import dev.agentbrowser.history.HistoryRepository
 import dev.agentbrowser.passwords.LoginRepository
@@ -55,7 +57,9 @@ class App : Application() {
     /** Pages asking for the camera, the microphone, the user's location: what the user is asked, and when. */
     val sitePermissions = SitePermissions(scope)
     /** alert(), a <select>, a date field, a file to upload...: what pages ask the user. */
-    val pagePrompts = PagePromptDelegate(loginPrompts)
+    val pagePrompts by lazy { PagePromptDelegate(loginPrompts, uploads) }
+    /** Files the open pages were given to upload. */
+    val uploads: UploadFiles by lazy { UploadFiles(this) }
 
     /** One GeckoRuntime per process, so the controller lives with the application. */
     val browser: BrowserController by lazy {
@@ -67,9 +71,26 @@ class App : Application() {
             privateTabs = settings.privateTabs.value,
         ).also { controller ->
             controller.runtime.autocompleteStorageDelegate = GeckoLoginStorage(logins, scope)
+            // No tab outlives the app, so what earlier ones were given to upload has nobody left to read it. Done
+            // here and not in onCreate, which the engine's own processes run too, each time a tab needs one.
+            uploads.clear()
             controller.promptDelegate = pagePrompts
-            pagePrompts.addressOf = { session -> controller.tabs.value.firstOrNull { it.session === session }?.url?.value }
+            fun tabOf(session: GeckoSession) = controller.tabs.value.firstOrNull { it.session === session }
+            pagePrompts.addressOf = { session -> tabOf(session)?.url?.value }
+            pagePrompts.onAsking = { session, asking -> tabOf(session)?.dialogs?.run { if (asking) opened() else answered() } }
             controller.permissionDelegate = sitePermissions
+            sitePermissions.addressOf = { session -> tabOf(session)?.url?.value }
+            sitePermissions.forget = controller::forgetPermission
+            controller.forgetPermissions()
+            controller.onUserMovedOn = { tab ->
+                pagePrompts.userMovedOn(tab.session)
+                sitePermissions.userMovedOn(tab.session)
+            }
+            controller.onTabClosing = { tab ->
+                pagePrompts.closed(tab.session)
+                sitePermissions.closed(tab.session)
+                uploads.drop(tab.session)
+            }
             controller.historyDelegate = BrowsingHistory(history, scope)
             controller.onTitleChange = { tab, title ->
                 if (!tab.private) {

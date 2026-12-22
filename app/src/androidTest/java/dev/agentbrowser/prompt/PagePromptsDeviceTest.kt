@@ -1,14 +1,18 @@
 package dev.agentbrowser.prompt
 
-import androidx.core.content.FileProvider
+import android.content.ContentValues
+import android.net.Uri
+import android.provider.MediaStore
 import androidx.test.core.app.ActivityScenario
 import androidx.test.ext.junit.runners.AndroidJUnit4
 import androidx.test.platform.app.InstrumentationRegistry
 import dev.agentbrowser.App
 import dev.agentbrowser.MainActivity
 import dev.agentbrowser.browser.BrowserController
+import dev.agentbrowser.page.ActionResult
 import java.io.File
 import java.util.Base64
+import kotlinx.coroutines.async
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
@@ -51,6 +55,8 @@ class PagePromptsDeviceTest {
             <button aria-label="prompt" onclick="out('prompt ' + prompt('name?', 'x'))">P</button>
             <button aria-label="popup" onclick="setTimeout(() => window.open('/buttons?popup'), 0)">W</button>
             <button aria-label="nag" onclick="for (let i = 1; i <= 6; i++) alert('nag ' + i); out('nagging over')">N</button>
+            <button aria-label="slynag" onclick="for (let i = 1; i <= 6; i++) { location.hash = i; alert('sly ' + i); } out('sly over')">S</button>
+            <button aria-label="popups" onclick="let n = 0; const t = setInterval(() => { window.open('/buttons?popup' + n); if (++n == 12) { clearInterval(t); out('popups over'); } }, 300)">V</button>
             """,
         ),
         "/select" to page(
@@ -58,6 +64,8 @@ class PagePromptsDeviceTest {
                  <option value="a">Apple</option><optgroup label="Fruit"><option value="b">Banana</option></optgroup>
                  <option value="c">Cherry</option></select>""",
         ),
+        "/framing" to page("""<iframe src="http://127.0.0.1:PORT/part"></iframe>"""),
+        "/part" to page("""<script>alert("you won")</script>"""),
         "/date" to page("""<input class="top" type="date" value="2026-12-19" onchange="out('date ' + this.value)">"""),
         "/file" to page(
             """<input class="top" type="file" onchange="const f = this.files[0]; f.text().then((t) => out('file ' + f.name + ' ' + t))">""",
@@ -78,7 +86,7 @@ class PagePromptsDeviceTest {
                         MockResponse().setResponseCode(401).setHeader("WWW-Authenticate", "Basic realm=\"test\"").setBody("no")
                     }
                 }
-                return MockResponse().setHeader("content-type", "text/html; charset=utf-8").setBody(pages[path] ?: page(""))
+                return MockResponse().setHeader("content-type", "text/html; charset=utf-8").setBody((pages[path] ?: page("")).replace("PORT", "${server.port}"))
             }
         }
         server.start()
@@ -86,7 +94,8 @@ class PagePromptsDeviceTest {
     }
 
     @After fun close() {
-        app.pagePrompts.prompts.value.forEach { it.dismiss() }
+        // Closing the tab answers whatever its page still asks, and keeps it from asking the next test.
+        instrumentation.runOnMainSync { controller.close(controller.current.value.id) }
         screen.close()
         server.shutdown()
     }
@@ -99,8 +108,12 @@ class PagePromptsDeviceTest {
     }
 
     private suspend fun press(label: String) {
+        tap(label)
+    }
+
+    private suspend fun tap(label: String): ActionResult {
         val ref = Regex("""\[(\d+)] button "$label"""").find(controller.pageDriver.snapshot().text)!!.groupValues[1]
-        controller.pageDriver.click(ref.toInt())
+        return controller.pageDriver.click(ref.toInt())
     }
 
     /** A real tap on the field filling the top of the page: lists, calendars and file pickers open only for one. */
@@ -127,7 +140,7 @@ class PagePromptsDeviceTest {
         launch { press("alert") }
         val alert = asked<PagePrompt.Message>()
         assertEquals("hello", alert.message)
-        assertEquals(server.hostName, alert.site)
+        assertEquals(DialogSource(server.hostName), alert.source)
         alert.ok()
         assertEquals("after alert", said("after"))
     }
@@ -177,10 +190,119 @@ class PagePromptsDeviceTest {
         tapTopOfPage()
         val files = asked<PagePrompt.Files>()
         assertEquals(listOf(FileSource.FILES, FileSource.PHOTO, FileSource.VIDEO), files.sources)
+        val note = savedNote()
+        try {
+            files.pick(listOf(note))
+            assertEquals("file $noteName hello", said("file"))
+        } finally {
+            instrumentation.targetContext.contentResolver.delete(note, null, null)
+        }
+        // The page's copy goes when its tab does.
+        assertEquals(1, given().size)
+        instrumentation.runOnMainSync { controller.close(controller.current.value.id) }
+        withTimeout(5_000) { while (given().isNotEmpty()) delay(100) }
+    }
+
+    private val noteName = "agentbrowser-test-${System.nanoTime()}.txt"
+
+    /** A text file in Downloads, as a file picker would hand it over. */
+    private fun savedNote(): Uri {
+        val resolver = instrumentation.targetContext.contentResolver
+        val values = ContentValues().apply {
+            put(MediaStore.MediaColumns.DISPLAY_NAME, noteName)
+            put(MediaStore.MediaColumns.MIME_TYPE, "text/plain")
+        }
+        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)!!
+        resolver.openOutputStream(uri)!!.use { it.write("hello".toByteArray()) }
+        return uri
+    }
+
+    /** The files pages have been given and that are still there. */
+    private fun given(): List<File> =
+        listOf("uploads", "captures").flatMap { File(instrumentation.targetContext.cacheDir, it).walk().filter(File::isFile) }
+
+    // A picker is another app, and could answer with the address of this one's saved passwords.
+    @Test fun theAppsOwnFilesAreNotHandedToAPage() = runBlocking {
+        load("/file")
         val context = instrumentation.targetContext
-        val note = File(File(context.cacheDir, "captures").apply { mkdirs() }, "note.txt").apply { writeText("hello") }
-        files.pick(context, listOf(FileProvider.getUriForFile(context, "${context.packageName}.files", note)))
-        assertEquals("file note.txt hello", said("file"))
+        tapTopOfPage()
+        asked<PagePrompt.Files>().pick(listOf(Uri.fromFile(context.getDatabasePath("agentbrowser.db"))))
+        withTimeout(5_000) { while (app.pagePrompts.prompts.value.isNotEmpty()) delay(100) }
+        tapTopOfPage()
+        val files = asked<PagePrompt.Files>()
+        val capture = files.newCapture(video = false)
+        files.pick(listOf(capture.uri))
+        delay(1_500)
+        assertTrue(controller.pageDriver.snapshot().text, "ready" in controller.pageDriver.snapshot().text)
+    }
+
+    @Test fun aPhotoTakenForThePageReachesIt() = runBlocking {
+        load("/file")
+        tapTopOfPage()
+        val files = asked<PagePrompt.Files>()
+        val capture = files.newCapture(video = false)
+        // What the camera app does: writes through the link it was given.
+        instrumentation.targetContext.contentResolver.openOutputStream(capture.uri)!!.use { it.write("picture".toByteArray()) }
+        files.taken(capture)
+        val answer = said("file")
+        assertTrue(answer, answer.startsWith("file IMG_") && answer.endsWith(".jpg picture"))
+    }
+
+    // An advert inside the page saying "you won" must not look like the page saying it.
+    @Test fun anAlertFromInsideThePageSaysWhereItIsFrom() = runBlocking {
+        val url = "http://localhost:${server.port}/framing"
+        instrumentation.runOnMainSync { controller.load(url) }
+        val alert = asked<PagePrompt.Message>()
+        assertEquals("you won", alert.message)
+        assertEquals(DialogSource("127.0.0.1", inside = "localhost"), alert.source)
+        alert.ok()
+    }
+
+    // The user can take a minute over "Delete?". Claude hears what came of its tap, not that the page is dead.
+    @Test fun aTapThatOpensADialogIsWaitedForUntilTheUserAnswers() = runBlocking {
+        load("/buttons")
+        val tapped = async { tap("confirm") }
+        val question = asked<PagePrompt.Question>()
+        delay(13_000)
+        assertFalse(tapped.isCompleted)
+        question.answer(true)
+        val result = withTimeout(10_000) { tapped.await() }
+        assertTrue("$result", result is ActionResult.Ok && "they have answered it" in result.detail)
+        assertEquals("confirm true", said("confirm"))
+    }
+
+    @Test fun changingItsAddressDoesNotGetAPageRoundBeingStopped() = runBlocking {
+        load("/buttons")
+        launch { press("slynag") }
+        repeat(2) {
+            val nag = asked<PagePrompt.Message>()
+            nag.ok()
+            withTimeout(5_000) { while (app.pagePrompts.prompts.value.firstOrNull() === nag) delay(50) }
+        }
+        asked<PagePrompt.Message>().stopPage()
+        assertEquals("sly over", said("sly"))
+        assertEquals(emptyList<PagePrompt>(), app.pagePrompts.prompts.value)
+        // Reloading is the user's own doing, and gives the page its dialogs back.
+        val url = controller.url.value
+        instrumentation.runOnMainSync { controller.reload() }
+        delay(1_000)
+        withTimeout(60_000) { while (controller.pageDriver.snapshot().url != url || controller.current.value.progress.value < 100) delay(300) }
+        launch { press("alert") }
+        asked<PagePrompt.Message>().ok()
+        assertEquals("after alert", said("after"))
+    }
+
+    @Test fun aPageOpeningWindowAfterWindowAsksOnceAndCanBeBlocked() = runBlocking {
+        load("/buttons")
+        val before = controller.tabs.value.size
+        press("popups")
+        val popup = asked<PagePrompt.Popup>()
+        delay(1_200)
+        assertEquals("one question at a time", listOf<PagePrompt>(popup), app.pagePrompts.prompts.value)
+        popup.block()
+        assertEquals("popups over", said("popups"))
+        assertEquals(emptyList<PagePrompt>(), app.pagePrompts.prompts.value)
+        assertEquals(before, controller.tabs.value.size)
     }
 
     @Test fun aSiteAskingToSignInGetsTheUsersNameAndPassword() = runBlocking {
@@ -191,6 +313,16 @@ class PagePromptsDeviceTest {
         assertTrue(box.needsUsername)
         box.submit("u", "p")
         assertEquals("signed in", said("signed"))
+    }
+
+    // Left behind, it lay over the next page, and its button saved nothing.
+    @Test fun theOfferToSaveAPasswordGoesWithItsTab(): Unit = runBlocking {
+        val url = server.url("/auth").toString()
+        instrumentation.runOnMainSync { controller.load(url) }
+        asked<PagePrompt.SignIn>().submit("u", "p")
+        withTimeout(15_000) { app.loginPrompts.prompt.first { it != null } }
+        instrumentation.runOnMainSync { controller.close(controller.current.value.id) }
+        withTimeout(5_000) { app.loginPrompts.prompt.first { it == null } }
     }
 
     @Test fun aPageThatKeepsShowingDialogsCanBeStopped() = runBlocking {

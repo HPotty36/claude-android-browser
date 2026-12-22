@@ -64,6 +64,8 @@ import dev.agentbrowser.site.SiteAskDialog
 import dev.agentbrowser.prompt.PagePromptDialog
 import dev.agentbrowser.history.HistoryScreen
 import dev.agentbrowser.history.addressSuggestions
+import dev.agentbrowser.history.historyQuery
+import android.os.SystemClock
 import android.view.WindowManager
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
@@ -88,6 +90,7 @@ class MainActivity : ComponentActivity() {
     /** Android's answer to what was asked for last, while its question is on screen. */
     private var androidAnswer: CompletableDeferred<Map<String, Boolean>>? = null
     private val androidAsking = Mutex()
+    private var saidOffUntil = 0L
     private val askAndroid = registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { results ->
         androidAnswer?.complete(results)
         androidAnswer = null
@@ -108,7 +111,10 @@ class MainActivity : ComponentActivity() {
                 askAndroid.launch(missing.toTypedArray())
                 val results = answer.await()
                 val granted = androidGranted(results) || missing.size < wanted.size
-                if (!granted && !isFinishing && missing.none { shouldShowRequestPermissionRationale(it) }) {
+                // A page may ask over and over; the user is told once in a while, not each time.
+                val now = SystemClock.elapsedRealtime()
+                if (!granted && !isFinishing && now > saidOffUntil && missing.none { shouldShowRequestPermissionRationale(it) }) {
+                    saidOffUntil = now + 60_000
                     val app = application as App
                     Toast.makeText(this@MainActivity, app.settings.strings().permissionOffInAndroid, Toast.LENGTH_LONG).show()
                 }
@@ -196,6 +202,7 @@ class MainActivity : ComponentActivity() {
                                     onBack = { screen = "browser" },
                                     onClearBrowsingData = { done ->
                                         app.scope.launch { app.history.clear() }
+                                        app.uploads.clear()
                                         app.browser.clearBrowsingData(done)
                                     },
                                 ) { snackbar ->
@@ -267,20 +274,14 @@ class MainActivity : ComponentActivity() {
                                     onHistory = { screen = "history" },
                                     suggestionsFor = { typed ->
                                         val marks = bookmarks.map { it.title to it.url }
-                                        addressSuggestions(typed, marks, app.history.search(typed, 50))
+                                        addressSuggestions(typed, marks, app.history.search(historyQuery(typed), 50))
                                     },
                                 )
                                 // What a page asks the user (an alert, a list, a file; the camera, the location), one at
                                 // a time and only for the tab on screen: a tab in the background waits until it is shown.
                                 val siteAsks by app.sitePermissions.asks.collectAsState()
                                 val pagePrompts by app.pagePrompts.prompts.collectAsState()
-                                val openTabs by app.browser.tabs.collectAsState()
                                 val shownTab by app.browser.current.collectAsState()
-                                LaunchedEffect(openTabs, siteAsks, pagePrompts) {
-                                    val sessions = openTabs.map { it.session }
-                                    app.sitePermissions.dropAllBut(sessions)
-                                    app.pagePrompts.dropAllBut(sessions)
-                                }
                                 val pagePrompt = pagePrompts.firstOrNull { it.session === shownTab.session }
                                 if (pagePrompt != null) {
                                     PagePromptDialog(pagePrompt)

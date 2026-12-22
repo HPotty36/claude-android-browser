@@ -34,13 +34,12 @@ class SitePermissionsTest {
         assertEquals(ContentAnswer.Deny, contentAnswer(-1))
     }
 
-    @Test fun theFrontCameraIsOfferedFirst() {
-        val cameras = listOf(MediaDevice("0", "Facing back, Orientation 90"), MediaDevice("1", "Facing front, Orientation 270"))
-        assertEquals("1", preferredCamera(cameras)?.id)
-    }
-
-    @Test fun withNoFrontCameraTheFirstIsOffered() {
-        assertEquals("a", preferredCamera(listOf(MediaDevice("a", "USB camera"), MediaDevice("b", "Other")))?.id)
+    // The engine lists first the one the page wants, and the front one for a page that does not say.
+    @Test fun theCameraThePageWantsIsOfferedFirst() {
+        val back = MediaDevice("0", "Facing back, Orientation 90")
+        val front = MediaDevice("1", "Facing front, Orientation 270")
+        assertEquals(back, preferredCamera(listOf(back, front)))
+        assertEquals(front, preferredCamera(listOf(front, back)))
         assertEquals(null, preferredCamera(emptyList()))
     }
 
@@ -82,5 +81,60 @@ class SitePermissionsTest {
         assertEquals(listOf(front1, back0, usb), cameraChoices(listOf(back0, usb, front1, back2)))
         assertEquals(listOf(back0), cameraChoices(listOf(back0, back2)))
         assertEquals(emptyList<MediaDevice>(), cameraChoices(emptyList()))
+    }
+
+    // The engine writes a private tab's origin with its own notes after a ^; an address can also hold characters
+    // a strict parser refuses. Neither may end up in a question to the user.
+    @Test fun aSiteIsNamedByItsHostWhateverElseTheAddressHolds() {
+        assertEquals("map.naver.com", siteOf("https://map.naver.com^privateBrowsingId=1"))
+        assertEquals("ads.example", siteOf("https://ads.example^partitionKey=%28https%2Cnews.example%29"))
+        assertEquals("my_site.example.com", siteOf("https://my_site.example.com/x?q={1}|2"))
+        assertEquals("https://map.naver.com", originOf("https://map.naver.com^privateBrowsingId=1"))
+        assertEquals("https://a.example:8443", originOf("https://user:pw@a.example:8443/x"))
+    }
+
+    @Test fun aPageAskingForTheLocationIsNamedAlone() =
+        assertEquals(
+            Asker(key = "https://map.naver.com", site = "map.naver.com"),
+            askerOf(SiteAccess.LOCATION, "https://map.naver.com/v5?x=1", "https://map.naver.com^privateBrowsingId=1", "https://map.naver.com/v5?x=1"),
+        )
+
+    // The answer counts for the page, so the page is named; the part of it that asked is said too.
+    @Test fun aPartOfAPageAskingForTheLocationIsSaidToBeAPart() =
+        assertEquals(
+            Asker(key = "https://news.example", site = "news.example", part = "ads.example"),
+            askerOf(SiteAccess.LOCATION, "https://news.example/a", "https://ads.example^privateBrowsingId=1", "https://news.example/a"),
+        )
+
+    // For cookies the engine names the site inside the page, and the answer is for that site inside that page only.
+    @Test fun cookiesAreAskedForByTheSiteInsideThePage() {
+        val inNews = askerOf(SiteAccess.STORAGE, "https://ads.example/f", "https://ads.example^partitionKey=x", "https://news.example/a")
+        val inShop = askerOf(SiteAccess.STORAGE, "https://ads.example/f", "https://ads.example^partitionKey=y", "https://shop.example/")
+        assertEquals("ads.example", inNews.site)
+        assertEquals("news.example", inNews.inside)
+        assertEquals(null, inNews.part)
+        assertEquals(false, inNews.key == inShop.key)
+    }
+
+    @Test fun whatIsAllowedStaysAllowedWhileTheTabIsOpen() {
+        val answers = TabAnswers()
+        assertEquals(TabAnswers.Said.Nothing, answers.about("a", setOf(SiteAccess.CAMERA)))
+        answers.allow("a", setOf(SiteAccess.CAMERA))
+        assertEquals(TabAnswers.Said.Allowed, answers.about("a", setOf(SiteAccess.CAMERA)))
+        assertEquals("the microphone was not asked about", TabAnswers.Said.Nothing, answers.about("a", setOf(SiteAccess.CAMERA, SiteAccess.MICROPHONE)))
+        assertEquals("another site", TabAnswers.Said.Nothing, answers.about("b", setOf(SiteAccess.CAMERA)))
+        answers.userMovedOn()
+        assertEquals(TabAnswers.Said.Allowed, answers.about("a", setOf(SiteAccess.CAMERA)))
+    }
+
+    // A page that asks again and again after Block would keep a question on the screen for good.
+    @Test fun whatIsBlockedIsNotAskedAgainUntilTheUserReloadsOrGoesElsewhere() {
+        val answers = TabAnswers()
+        answers.block("a", setOf(SiteAccess.CAMERA))
+        assertEquals(TabAnswers.Said.Blocked, answers.about("a", setOf(SiteAccess.CAMERA)))
+        assertEquals("asking for more does not get round it", TabAnswers.Said.Blocked, answers.about("a", setOf(SiteAccess.CAMERA, SiteAccess.MICROPHONE)))
+        assertEquals(TabAnswers.Said.Nothing, answers.about("a", setOf(SiteAccess.LOCATION)))
+        answers.userMovedOn()
+        assertEquals(TabAnswers.Said.Nothing, answers.about("a", setOf(SiteAccess.CAMERA)))
     }
 }

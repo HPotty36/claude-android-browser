@@ -68,4 +68,23 @@ class HistoryTest {
         assertEquals(VisitDay.Yesterday, visitDay(at(18, 23), now, zone))
         assertEquals(VisitDay.On(LocalDate.of(2026, 12, 17)), visitDay(at(17, 12), now, zone))
     }
+
+    // People paste whole addresses and type the www.
+    @Test fun suggestionsLookPastTheSchemeAndTheWww() {
+        for (typed in listOf("www.nav", "https://www.nav", "https://nav", "HTTP://NAV")) {
+            assertEquals(typed, listOf("https://www.naver.com/"), addressSuggestions(typed, emptyList(), listOf(naver)).map { it.url })
+        }
+        assertEquals("nothing but a scheme", emptyList<Suggestion>(), addressSuggestions("https://", emptyList(), listOf(naver)))
+    }
+
+    @Test fun theHistoryIsSearchedForWhatIsTypedWithoutTheScheme() {
+        assertEquals("naver.com", historyQuery(" https://www.naver.com "))
+        assertEquals("지도", historyQuery("지도"))
+        assertEquals("a pasted essay", MAX_QUERY, historyQuery("가".repeat(60_000)).length)
+    }
+
+    @Test fun anAddressTooLongToListIsNotKept() {
+        assertTrue(shouldRecord("https://a.example/?q=" + "x".repeat(1_000), top, private = false))
+        assertFalse(shouldRecord("https://a.example/?q=" + "x".repeat(10_000), top, private = false))
+    }
 }

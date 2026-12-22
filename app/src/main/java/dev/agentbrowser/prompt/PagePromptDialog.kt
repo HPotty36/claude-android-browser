@@ -89,10 +89,14 @@ fun PagePromptDialog(prompt: PagePrompt) {
     }
 }
 
-/** Who is asking. The engine's own heading ("The page at ... says:") is in English and says no more than this. */
+/** Who is asking: the page, or a site shown inside it. */
 @Composable
-private fun Heading(prompt: PagePrompt) {
-    Text(LocalStrings.current.pageSays(prompt.site), style = MaterialTheme.typography.titleMedium)
+private fun Heading(source: DialogSource) {
+    val s = LocalStrings.current
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Text(s.pageSays(source.site), style = MaterialTheme.typography.titleMedium)
+        source.inside?.let { Text(s.shownInside(it), style = MaterialTheme.typography.bodySmall) }
+    }
 }
 
 /** A page's message can run long; it scrolls rather than pushing the buttons off screen. */
@@ -106,7 +110,7 @@ private fun MessageDialog(prompt: PagePrompt.Message) {
     val s = LocalStrings.current
     AlertDialog(
         onDismissRequest = prompt::ok,
-        title = { Heading(prompt) },
+        title = { Heading(prompt.source) },
         text = { Body(prompt.message) },
         confirmButton = { TextButton(onClick = prompt::ok) { Text(s.ok) } },
         dismissButton = { StopButton(prompt) },
@@ -118,7 +122,7 @@ private fun QuestionDialog(prompt: PagePrompt.Question) {
     val s = LocalStrings.current
     AlertDialog(
         onDismissRequest = { prompt.answer(false) },
-        title = { Heading(prompt) },
+        title = { Heading(prompt.source) },
         text = { Body(prompt.message) },
         confirmButton = { TextButton(onClick = { prompt.answer(true) }) { Text(s.ok) } },
         dismissButton = {
@@ -136,7 +140,7 @@ private fun InputDialog(prompt: PagePrompt.Input) {
     var text by remember(prompt) { mutableStateOf(prompt.defaultValue) }
     AlertDialog(
         onDismissRequest = prompt::dismiss,
-        title = { Heading(prompt) },
+        title = { Heading(prompt.source) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
                 if (prompt.message.isNotBlank()) Body(prompt.message)
@@ -249,8 +253,7 @@ private fun DateTimeDialog(prompt: PagePrompt.DateTime) {
             initialSelectedDateMillis = day?.let(::utcMillis),
             selectableDates = object : SelectableDates {
                 override fun isSelectableDate(utcTimeMillis: Long): Boolean {
-                    val picked = dayOfUtcMillis(utcTimeMillis)
-                    return (min == null || !picked.isBefore(min)) && (max == null || !picked.isAfter(max))
+                    return inRange(kind, dayOfUtcMillis(utcTimeMillis), min, max)
                 }
             },
         )
@@ -360,20 +363,20 @@ private fun FilesPrompt(prompt: PagePrompt.Files) {
     val s = LocalStrings.current
     val context = LocalContext.current
     var launched by remember(prompt) { mutableStateOf(false) }
-    var target by remember(prompt) { mutableStateOf<Uri?>(null) }
+    var target by remember(prompt) { mutableStateOf<UploadFiles.Capture?>(null) }
     var waitingFor by remember(prompt) { mutableStateOf<FileSource?>(null) }
     val taken: (Boolean) -> Unit = { ok ->
-        val uri = target
-        if (ok && uri != null) prompt.pick(context, listOf(uri)) else prompt.dismiss()
+        val capture = target
+        if (ok && capture != null) prompt.taken(capture) else prompt.dismiss()
     }
-    val pickFiles = rememberLauncherForActivityResult(PickFiles()) { uris -> prompt.pick(context, uris) }
+    val pickFiles = rememberLauncherForActivityResult(PickFiles()) { uris -> prompt.pick(uris) }
     val photo = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture(), taken)
     val video = rememberLauncherForActivityResult(ActivityResultContracts.CaptureVideo(), taken)
 
     fun camera(source: FileSource) {
-        val uri = captureTarget(context, video = source == FileSource.VIDEO)
-        target = uri
-        if (source == FileSource.VIDEO) video.launch(uri) else photo.launch(uri)
+        val capture = prompt.newCapture(video = source == FileSource.VIDEO)
+        target = capture
+        if (source == FileSource.VIDEO) video.launch(capture.uri) else photo.launch(capture.uri)
     }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
         val source = waitingFor
@@ -475,10 +478,11 @@ private fun PopupDialog(prompt: PagePrompt.Popup) {
                 prompt.target?.takeIf { it.isNotBlank() && it != "about:blank" }?.let {
                     Text(it, style = MaterialTheme.typography.bodySmall, maxLines = 2)
                 }
+                Text(s.blockLasts, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
         },
         confirmButton = { TextButton(onClick = { prompt.open(true) }) { Text(s.open) } },
-        dismissButton = { TextButton(onClick = { prompt.open(false) }) { Text(s.permissionBlock) } },
+        dismissButton = { TextButton(onClick = prompt::block) { Text(s.permissionBlock) } },
     )
 }
 

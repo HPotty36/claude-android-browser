@@ -1,5 +1,6 @@
 package dev.agentbrowser.prompt
 
+import dev.agentbrowser.site.siteOf
 import java.time.DayOfWeek
 import java.time.LocalDate
 import java.time.LocalTime
@@ -84,6 +85,19 @@ fun formatValue(kind: DateKind, day: LocalDate?, time: LocalTime?): String = whe
 
 private const val DAY_MS = 86_400_000L
 
+/**
+ * Whether [day] may be picked for a field that takes [min] to [max]. A month or a week counts as a whole: any of
+ * its days stands for it, though the field's own limits name only its first.
+ */
+fun inRange(kind: DateKind, day: LocalDate, min: LocalDate?, max: LocalDate?): Boolean {
+    val picked = when (kind) {
+        DateKind.MONTH -> day.withDayOfMonth(1)
+        DateKind.WEEK -> day.with(DayOfWeek.MONDAY)
+        else -> day
+    }
+    return (min == null || !picked.isBefore(min)) && (max == null || !picked.isAfter(max))
+}
+
 /** The calendar on screen counts days as midnight UTC, in milliseconds. */
 fun utcMillis(day: LocalDate): Long = day.toEpochDay() * DAY_MS
 fun dayOfUtcMillis(millis: Long): LocalDate = LocalDate.ofEpochDay(Math.floorDiv(millis, DAY_MS))
@@ -92,14 +106,20 @@ fun dayOfUtcMillis(millis: Long): LocalDate = LocalDate.ofEpochDay(Math.floorDiv
 enum class FileSource { FILES, PHOTO, VIDEO }
 
 /**
- * What the user is offered for a file field that takes [accepted] types (none means any): their files, and the
- * camera when the field takes pictures or videos. A field asking to capture goes to the camera alone, unless it
- * takes neither.
+ * The [types] a file field takes, none of them meaning any. [unknown] is set when it also takes files the phone
+ * has no type for, such as an extension Android has not heard of.
  */
-fun fileSources(accepted: List<String>, capture: Boolean): List<FileSource> {
-    val any = accepted.isEmpty() || accepted.any { it == "*/*" || it == "*" }
-    val photos = any || accepted.any { it.startsWith("image/") }
-    val videos = any || accepted.any { it.startsWith("video/") }
+data class AcceptedFiles(val types: List<String> = emptyList(), val unknown: Boolean = false)
+
+/**
+ * What the user is offered for a file field that takes [accepted]: their files, and the camera when the field
+ * takes pictures or videos. A field asking to capture goes to the camera alone, unless it takes neither.
+ */
+fun fileSources(accepted: AcceptedFiles, capture: Boolean): List<FileSource> {
+    val types = accepted.types
+    val any = (types.isEmpty() && !accepted.unknown) || types.any { it == "*/*" || it == "*" }
+    val photos = any || types.any { it.startsWith("image/") }
+    val videos = any || types.any { it.startsWith("video/") }
     val camera = listOfNotNull(FileSource.PHOTO.takeIf { photos }, FileSource.VIDEO.takeIf { videos })
     return when {
         capture && camera.isNotEmpty() -> camera
@@ -107,18 +127,19 @@ fun fileSources(accepted: List<String>, capture: Boolean): List<FileSource> {
     }
 }
 
-/** The types a field takes, with extensions (".jpg") turned into types where [typeOf] knows them, lower-cased. */
-fun acceptedTypes(raw: List<String>, typeOf: (String) -> String?): List<String> = raw.mapNotNull { entry ->
-    val item = entry.trim().lowercase()
-    when {
-        item.isEmpty() -> null
-        item.startsWith(".") -> typeOf(item.drop(1))
-        else -> item
-    }
+/** What a field takes, with extensions (".jpg") turned into types where [typeOf] knows them, lower-cased. */
+fun acceptedTypes(raw: List<String>, typeOf: (String) -> String?): AcceptedFiles {
+    val items = raw.map { it.trim().lowercase() }.filter { it.isNotEmpty() }
+    val types = items.map { if (it.startsWith(".")) typeOf(it.drop(1)) else it }
+    return AcceptedFiles(types.filterNotNull(), unknown = null in types)
 }
 
-/** The types the system's file picker is told to show. */
-fun pickerTypes(accepted: List<String>): Array<String> = accepted.ifEmpty { listOf("*/*") }.toTypedArray()
+/**
+ * The types the system's file picker is told to show. It greys out everything else, so a field that also takes
+ * files of an unknown type has it show all of them; the page checks what it is given anyway.
+ */
+fun pickerTypes(accepted: AcceptedFiles): Array<String> =
+    if (accepted.types.isEmpty() || accepted.unknown) arrayOf("*/*") else accepted.types.toTypedArray()
 
 private val HEX = Regex("""#?([0-9a-fA-F]{3}|[0-9a-fA-F]{6})""")
 
@@ -127,6 +148,22 @@ fun normalizeColor(input: String): String? {
     val digits = HEX.matchEntire(input.trim())?.groupValues?.get(1)?.lowercase() ?: return null
     val six = if (digits.length == 3) digits.map { "$it$it" }.joinToString("") else digits
     return "#$six"
+}
+
+/** Who a dialog comes from: [site], shown [inside] another site's page when it is not the page itself. */
+data class DialogSource(val site: String, val inside: String? = null)
+
+private val WEB_ORIGIN = Regex("""https?://[\p{L}\p{N}._\-\[\]:]+""")
+
+/**
+ * Who an alert, a confirm or a prompt comes from. The engine's heading ("The page at https://a.example says:",
+ * in whichever language) holds the address of the part of the page that called it, which can be an advert's; the
+ * page's own address is not enough to go by. A heading without one comes from a part that has no address of its
+ * own, and no site is named for it.
+ */
+fun dialogSource(heading: String?, pageAddress: String?): DialogSource {
+    val site = heading?.let { WEB_ORIGIN.find(it) }?.value?.let(::siteOf) ?: return DialogSource("")
+    return DialogSource(site, inside = pageAddress?.let(::siteOf)?.takeIf { it.isNotEmpty() && it != site })
 }
 
 /** How soon after one dialog is answered the next still counts as the same run of them. */

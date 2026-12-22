@@ -8,6 +8,7 @@ import android.graphics.Bitmap
 import android.os.SystemClock
 import android.util.Log
 import dev.agentbrowser.page.CurrentTabDriver
+import dev.agentbrowser.page.DialogWatch
 import dev.agentbrowser.page.GeckoPageDriver
 import dev.agentbrowser.page.PageDriver
 import dev.agentbrowser.page.await
@@ -74,6 +75,7 @@ class Tab internal constructor(
     internal val _canGoBack = MutableStateFlow(false)
     internal val _canGoForward = MutableStateFlow(false)
     internal val _fullScreen = MutableStateFlow(false)
+    internal val _pages = MutableStateFlow(0)
     val url: StateFlow<String> = _url
     val title: StateFlow<String> = _title
     /** Page load progress, 0..100; 100 when idle. */
@@ -82,6 +84,8 @@ class Tab internal constructor(
     val canGoForward: StateFlow<Boolean> = _canGoForward
     /** Whether the page has something (a video, a game) filling the screen. */
     val fullScreen: StateFlow<Boolean> = _fullScreen
+    /** Goes up with every page loaded. A page that only changes its address, as some do while scrolled, does not count. */
+    val pages: StateFlow<Int> = _pages
 
     private val _translation = MutableStateFlow<TranslationState>(TranslationState.Off)
     val translation: StateFlow<TranslationState> = _translation
@@ -98,7 +102,9 @@ class Tab internal constructor(
         _translation.value = TranslationState.Off
     }
 
-    internal val driver = GeckoPageDriver(session, capture)
+    /** What the page is asking the user, if anything. */
+    val dialogs = DialogWatch()
+    internal val driver = GeckoPageDriver(session, capture, dialogs)
     /** A load asked for before the agent extension was ready. */
     internal var pendingUrl: String? = null
 
@@ -178,6 +184,12 @@ class BrowserController(
 
     /** Called when a web page has finished loading in a tab. */
     var onPageLoaded: ((Tab) -> Unit)? = null
+
+    /** Called when the user takes a tab somewhere themselves: an address, a bookmark, reload, back. Not when a page does. */
+    var onUserMovedOn: ((Tab) -> Unit)? = null
+
+    /** Called as a tab closes, while its page can still be answered. */
+    var onTabClosing: ((Tab) -> Unit)? = null
 
     /** Called when a tab's page names itself, with the page's address and its title. */
     var onTitleChange: ((Tab, String) -> Unit)? = null
@@ -448,6 +460,7 @@ class BrowserController(
         session.progressDelegate = object : GeckoSession.ProgressDelegate {
             // A new document, a reload too, arrives in its own language.
             override fun onPageStart(session: GeckoSession, url: String) {
+                tab._pages.value++
                 tab.forgetTranslation()
             }
 
@@ -577,6 +590,7 @@ class BrowserController(
     /** Closes a tab. Closing the last one leaves a fresh blank tab. */
     fun close(id: Long) {
         val closing = _tabs.value.firstOrNull { it.id == id } ?: return
+        onTabClosing?.invoke(closing)
         val next = currentAfterClose(_tabs.value.map { it.id }, _current.value.id, id, closing.openerId)
         _tabs.value = _tabs.value - closing
         if (next == null) newTab() else select(next)
@@ -587,14 +601,22 @@ class BrowserController(
     /** A load requested before the extension is ready waits for it instead of racing it. */
     fun load(url: String) {
         val tab = _current.value
+        onUserMovedOn?.invoke(tab)
         val address = cleaned(url)
         if (extensionReady) tab.session.loadUri(address) else tab.pendingUrl = address
     }
 
-    fun back() = _current.value.session.goBack()
-    fun forward() = _current.value.session.goForward()
+    /** The user takes the current tab somewhere; [go] does it. */
+    private inline fun moveOn(go: (GeckoSession) -> Unit) {
+        val tab = _current.value
+        onUserMovedOn?.invoke(tab)
+        go(tab.session)
+    }
+
+    fun back() = moveOn { it.goBack() }
+    fun forward() = moveOn { it.goForward() }
     fun home() = load(HOME_URL)
-    fun reload() = _current.value.session.reload()
+    fun reload() = moveOn { it.reload() }
     fun stop() = _current.value.session.stop()
 
     /** Gives the screen back from whatever on the page is filling it. */
@@ -602,19 +624,47 @@ class BrowserController(
         _tabs.value.filter { it.fullScreen.value }.forEach { it.session.exitFullScreen() }
     }
 
+    /** The page last searched, which is where the highlighting is, whichever tab is on screen by now. */
+    private var searched: GeckoSession? = null
+
     /**
      * Finds [text] on the page and shows the next match ([backwards]: the one before); a null [text] moves on from
      * the last search. Every match is highlighted. Null when the page could not be searched.
      */
     suspend fun find(text: String?, backwards: Boolean = false): FindResult? = withContext(Dispatchers.Main) {
-        val finder = _current.value.session.finder
+        val session = _current.value.session
+        if (searched !== session) clearFind()
+        searched = session
+        val finder = session.finder
         finder.displayFlags = GeckoSession.FINDER_DISPLAY_HIGHLIGHT_ALL or GeckoSession.FINDER_DISPLAY_DRAW_LINK_OUTLINE
         val flags = if (backwards) GeckoSession.FINDER_FIND_BACKWARDS else GeckoSession.FINDER_FIND_FORWARD
         finder.find(text, flags).await()?.let { FindResult(found = it.found, current = it.current, total = it.total) }
     }
 
     /** Takes the highlighting of a search off the page. */
-    fun clearFind() = _current.value.session.finder.clear()
+    fun clearFind() {
+        searched?.takeIf { it.isOpen }?.finder?.clear()
+        searched = null
+    }
+
+    /**
+     * Has the engine forget what it wrote down about [permission], which it otherwise keeps for good. Asking for
+     * it again starts from nothing.
+     */
+    fun forgetPermission(permission: GeckoSession.PermissionDelegate.ContentPermission) =
+        runtime.storageController.setPermission(permission, GeckoSession.PermissionDelegate.ContentPermission.VALUE_PROMPT)
+
+    /**
+     * Forgets the answers earlier runs of the app left with the engine: what the user allows holds while the tab
+     * is open, and no tab outlives the app.
+     */
+    fun forgetPermissions() {
+        runtime.storageController.allPermissions.accept { all ->
+            all.orEmpty()
+                .filter { it.permission != GeckoSession.PermissionDelegate.PERMISSION_TRACKING }
+                .forEach(::forgetPermission)
+        }
+    }
 }
 
 /** Where a search on a page got to: the match shown, of how many; 0 of 0 when there is none. */

@@ -24,4 +24,13 @@ class PanelSizeTest {
     @Test fun aSmallSplitWindowKeepsThePanelUnderThePage() = assertFalse(panelBeside(widthDp = 700f, heightDp = 400f))
     @Test fun theSidePanelLeavesMostOfANarrowWindowToThePage() = assertEquals(368.1f, sidePanelWidth(818f), 0.01f)
     @Test fun theSidePanelStopsGrowingOnAWideWindow() = assertEquals(400f, sidePanelWidth(1920f), 0.01f)
+
+    // The panel has its own stop button; with the panel closed, or hidden behind a video filling the screen, the strip has it.
+    @Test fun aStopButtonIsOnScreenWheneverClaudeWorks() {
+        assertTrue(showsRunningStrip(running = true, chatOpen = false, fullScreen = false))
+        assertTrue(showsRunningStrip(running = true, chatOpen = true, fullScreen = true))
+        assertTrue(showsRunningStrip(running = true, chatOpen = false, fullScreen = true))
+        assertFalse(showsRunningStrip(running = true, chatOpen = true, fullScreen = false))
+        assertFalse(showsRunningStrip(running = false, chatOpen = false, fullScreen = true))
+    }
 }

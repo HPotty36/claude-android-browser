@@ -59,4 +59,15 @@ class HistoryRepositoryTest {
         (1..5).forEach { history.record("https://p$it.example/", at = it.toLong()) }
         assertEquals(listOf("https://p5.example/", "https://p4.example/", "https://p3.example/"), history.recent(10).map { it.url })
     }
+
+    // Android gives up reading a row of more than about 2 MB, and SQLite a search for more than 50,000 letters.
+    @Test fun aHugeTitleOrSearchDoesNotBreakTheHistory() = runBlocking {
+        history.record("https://a.example/", at = 1)
+        history.setTitle("https://a.example/", "x".repeat(3_000_000))
+        assertEquals("x".repeat(300), history.recent(10).single().title)
+        // As 0.12.0 kept them.
+        db.writableDatabase.execSQL("UPDATE history SET title = ?", arrayOf("y".repeat(3_000_000)))
+        assertEquals("y".repeat(300), history.recent(10).single().title)
+        assertEquals(emptyList<HistoryEntry>(), history.search("z".repeat(60_000), 10))
+    }
 }

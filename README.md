@@ -37,7 +37,7 @@ On a desktop you can hand browser work to Claude. On a phone there has been no g
 | **Page control** | Read, click, type, scroll, navigate, screenshot. The page wears a teal border while Claude has the controls. |
 | **Confirmation** | Paying, ordering, sending, deleting and changing account settings run only after you tap Continue. |
 | **Resizable panel** | Drag the top of the Claude panel to any height. Pull it to the top, or tap the button, for full screen. |
-| **Always stoppable** | A stop button stays on screen while Claude works, and one request is capped at 25 actions. |
+| **Always stoppable** | A stop button stays on screen while Claude works, over a full-screen video too, and one request is capped at 25 actions. When its tap makes the page ask you something ("Delete?"), Claude waits for your answer. |
 | **One-handed** | The address, back, forward, bookmark, Claude, tabs and menu all sit in one bar at the bottom. |
 | **Tabs** | Keep several pages open; switch or close them from the list. Links that ask for a new window open a new tab. |
 | **Search** | DuckDuckGo by default; Google, Naver, Bing and Brave Search in settings. |
@@ -51,8 +51,8 @@ On a desktop you can hand browser work to Claude. On a phone there has been no g
 | **Links from other apps** | Links opened or shared from other apps arrive in a normal tab (not a private one, so sites you are signed in to know you), including from apps that open links in a "custom tab" (X, Discord, Gmail). Back from such a tab returns to the app it came from. Settings has a row that makes this the default browser. |
 | **Sign-in windows** | A window a page opens to sign in closes by itself when the sign-in is done and the page that opened it comes back. Until then, back or the arrow in the address bar returns to that page. |
 | **Downloads** | Files a page offers are saved to Download/AgenticBrowser, with progress in a notification. ⋮ → Downloads lists them; tap one to open it. |
-| **Camera, microphone and location** | A page that asks for them (a video call, an online exam's camera check, a map) gets a question first; with several cameras you choose the front or the back one. Android's own permission is asked for at the same moment. What you allow holds for that site in that tab until the tab is closed. |
-| **Page dialogs** | Alerts, confirmations and prompts, lists (`<select>`), date and time pickers, colour pickers, file uploads (from your files or straight from the camera), a site's own sign-in box, "leave this page?" and "send the form again?", windows a page tries to open by itself, and a page's share button all reach you. A page that keeps showing dialogs can be stopped. A tab in the background keeps its question until you open it. |
+| **Camera, microphone and location** | A page that asks for them (a video call, an online exam's camera check, a map) gets a question first; with several cameras you choose the front or the back one. Android's own permission is asked for at the same moment. A page that asks for the camera and the microphone together gets both or neither. What you allow holds for that site in that tab until the tab is closed, and nothing is written down after that. Block keeps the site from asking again until you reload; tapping outside the question only puts it aside. |
+| **Page dialogs** | Alerts, confirmations and prompts, lists (`<select>`), date and time pickers, colour pickers, file uploads (from your files or straight from the camera), a site's own sign-in box, "leave this page?" and "send the form again?", windows a page tries to open by itself, and a page's share button all reach you. An alert from an advert or another site inside the page says where it is from. A page that keeps showing dialogs or opening windows can be stopped until you reload. Files and photos given to a page are deleted from the app when its tab closes. A tab in the background keeps its question until you open it. |
 | **History** | Pages opened in normal tabs are kept under ⋮ → History, by day, searchable, each one removable. Typing an address suggests matching bookmarks and pages from the history. Private tabs leave nothing, and clearing history and cookies in settings clears it too. |
 | **Find and share** | ⋮ → Find in page (or Ctrl+F / F3) highlights every match and steps through them, showing which one of how many. ⋮ → Share page sends the address to another app. |
 | **Full screen** | A video or game that asks for the whole screen gets it, without the bars; back returns. |
@@ -207,7 +207,7 @@ JAVA_TOOL_OPTIONS=-Djdk.net.unixdomain.tmpdir=<path> -Djava.io.tmpdir=<path>
 | **페이지 조작** | 읽기, 클릭, 입력, 스크롤, 이동, 화면 캡처. Claude가 조작하는 동안 페이지에 청록색 테두리가 둘러집니다. |
 | **확인 절차** | 결제, 주문, 전송, 삭제, 계정 설정 변경은 "진행"을 눌러야 실행됩니다. |
 | **패널 크기 조절** | Claude 패널의 위쪽을 끌어 원하는 높이로 조절합니다. 끝까지 올리거나 버튼을 누르면 전체 화면이 됩니다. |
-| **언제든 중지** | 작업 중에는 중지 버튼이 항상 화면에 있고, 한 번의 지시에서 동작은 최대 25회입니다. |
+| **언제든 중지** | 작업 중에는 전체 화면 영상을 볼 때도 중지 버튼이 항상 화면에 있고, 한 번의 지시에서 동작은 최대 25회입니다. Claude가 누른 버튼 때문에 페이지가 "삭제할까요?"처럼 물으면 답할 때까지 기다립니다. |
 | **한 손 조작** | 주소창과 뒤로, 앞으로, 북마크, Claude 버튼, 탭, 메뉴가 화면 아래의 바 하나에 모여 있습니다. |
 | **탭** | 여러 페이지를 열어 두고 목록에서 바꾸거나 닫습니다. 새 창으로 열리는 링크는 새 탭이 됩니다. |
 | **검색** | 기본 검색 엔진은 DuckDuckGo이고, 설정에서 Google, 네이버, Bing, Brave Search로 바꿀 수 있습니다. |
@@ -221,8 +221,8 @@ JAVA_TOOL_OPTIONS=-Djdk.net.unixdomain.tmpdir=<path> -Djava.io.tmpdir=<path>
 | **다른 앱의 링크** | 다른 앱에서 열거나 공유한 링크가 일반 탭으로 열립니다(사생활 보호 탭이 아니라서 로그인한 사이트는 로그인된 채로 열립니다). 링크를 "커스텀 탭"으로 여는 앱(X, 디스코드, Gmail)에서도 됩니다. 그렇게 열린 탭에서 뒤로 가면 원래 앱으로 돌아갑니다. 설정에서 기본 브라우저로 지정할 수 있습니다. |
 | **로그인 창** | 페이지가 로그인하려고 연 창은 로그인이 끝나면 닫히고, 창을 연 페이지로 돌아옵니다. 그 전에도 뒤로 가기나 주소창의 화살표로 돌아갈 수 있습니다. |
 | **다운로드** | 페이지가 내려 주는 파일을 Download/AgenticBrowser에 저장하고, 진행 정도를 알림으로 보여 줍니다. ⋮ → 다운로드에서 받은 파일을 보고 눌러서 엽니다. |
-| **카메라·마이크·위치** | 페이지가 요청하면(화상 통화, 온라인 시험의 카메라 점검, 지도) 먼저 허용할지 묻습니다. 카메라가 여러 개면 전면과 후면 중에 고릅니다. 안드로이드 권한도 그때 함께 묻습니다. 허용한 사이트는 그 탭을 닫을 때까지 다시 묻지 않습니다. |
-| **페이지 대화 상자** | 알림·확인·입력 창, 목록(`<select>`), 날짜·시간 선택, 색 선택, 파일 업로드(파일에서 고르거나 카메라로 바로 찍기), 사이트 자체 로그인 창, "이 페이지에서 나갈까요?"와 "양식을 다시 보낼까요?", 페이지가 스스로 열려는 창, 페이지의 공유 버튼이 모두 동작합니다. 대화 상자를 계속 띄우는 페이지는 막을 수 있습니다. 백그라운드 탭의 질문은 그 탭을 열 때 나타납니다. |
+| **카메라·마이크·위치** | 페이지가 요청하면(화상 통화, 온라인 시험의 카메라 점검, 지도) 먼저 허용할지 묻습니다. 카메라가 여러 개면 전면과 후면 중에 고릅니다. 안드로이드 권한도 그때 함께 묻습니다. 카메라와 마이크를 함께 요청한 페이지에는 둘 다 허용하거나 둘 다 거절합니다. 허용한 사이트는 그 탭을 닫을 때까지 다시 묻지 않고, 탭을 닫으면 허용한 내용이 남지 않습니다. 차단하면 새로고침할 때까지 다시 묻지 않고, 창 바깥을 누르면 이번만 거절합니다. |
+| **페이지 대화 상자** | 알림·확인·입력 창, 목록(`<select>`), 날짜·시간 선택, 색 선택, 파일 업로드(파일에서 고르거나 카메라로 바로 찍기), 사이트 자체 로그인 창, "이 페이지에서 나갈까요?"와 "양식을 다시 보낼까요?", 페이지가 스스로 열려는 창, 페이지의 공유 버튼이 모두 동작합니다. 페이지 안의 광고나 다른 사이트가 띄운 알림은 어디서 온 것인지 표시합니다. 대화 상자나 새 창을 계속 띄우는 페이지는 새로고침할 때까지 막을 수 있습니다. 페이지에 올린 파일과 사진은 탭을 닫으면 앱에서 지워집니다. 백그라운드 탭의 질문은 그 탭을 열 때 나타납니다. |
 | **방문 기록** | 일반 탭에서 연 페이지를 ⋮ → 방문 기록에 날짜별로 모아 둡니다. 검색하고 하나씩 지울 수 있습니다. 주소창에 입력하면 맞는 북마크와 방문 기록을 제안합니다. 사생활 보호 탭은 기록을 남기지 않고, 설정의 방문 기록과 쿠키 지우기로 함께 지워집니다. |
 | **찾기와 공유** | ⋮ → 페이지에서 찾기(Ctrl+F / F3)로 일치하는 곳을 모두 표시하고, 몇 번째인지 보면서 하나씩 넘겨 봅니다. ⋮ → 페이지 공유로 주소를 다른 앱에 보냅니다. |
 | **전체 화면** | 영상이나 게임이 전체 화면을 요청하면 바를 모두 숨기고 화면 전체를 씁니다. 뒤로 가기로 돌아옵니다. |

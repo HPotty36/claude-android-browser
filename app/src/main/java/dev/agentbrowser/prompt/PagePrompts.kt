@@ -1,6 +1,5 @@
 package dev.agentbrowser.prompt
 
-import android.content.Context
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -8,6 +7,8 @@ import android.os.SystemClock
 import android.webkit.MimeTypeMap
 import java.util.WeakHashMap
 import dev.agentbrowser.passwords.LoginPromptDelegate
+import dev.agentbrowser.site.originOf
+import dev.agentbrowser.site.siteOf
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.concurrent.thread
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -27,8 +28,8 @@ private fun onMain(block: () -> Unit) {
 
 /**
  * A question a page puts to the user (an alert, a list to pick from, a file to upload...), from the tab showing
- * [session]; [site] is the page's host, which the question is shown as coming from. It is answered once: an answer,
- * [dismiss], or the page taking the question back takes it off the list.
+ * [session]; [site] is the host the question is shown as coming from. It is answered once: an answer, [dismiss],
+ * or the page taking the question back takes it off the list.
  */
 sealed class PagePrompt(
     val session: GeckoSession,
@@ -45,7 +46,7 @@ sealed class PagePrompt(
     /** Whether the user is offered to stop this page's dialogs. */
     val canStopPage: Boolean get() = stopper != null
 
-    /** Answers no, and no more alerts, confirms or prompts from this page reach the user until it changes. */
+    /** Answers no, and no more alerts, confirms or prompts from this site reach the user until they reload or go elsewhere. */
     fun stopPage() {
         stopper?.invoke()
         dismiss()
@@ -80,17 +81,17 @@ sealed class PagePrompt(
 
     /** `alert()`: a message with one button. */
     class Message internal constructor(
-        session: GeckoSession, site: String, val message: String,
+        session: GeckoSession, val source: DialogSource, val message: String,
         prompt: PromptDelegate.AlertPrompt, result: GeckoResult<PromptResponse>,
-    ) : PagePrompt(session, site, prompt, result) {
+    ) : PagePrompt(session, source.site, prompt, result) {
         fun ok() = dismiss()
     }
 
     /** `confirm()`: yes or no. */
     class Question internal constructor(
-        session: GeckoSession, site: String, val message: String,
+        session: GeckoSession, val source: DialogSource, val message: String,
         private val prompt: PromptDelegate.ButtonPrompt, result: GeckoResult<PromptResponse>,
-    ) : PagePrompt(session, site, prompt, result) {
+    ) : PagePrompt(session, source.site, prompt, result) {
         fun answer(yes: Boolean) = reply {
             prompt.confirm(if (yes) PromptDelegate.ButtonPrompt.Type.POSITIVE else PromptDelegate.ButtonPrompt.Type.NEGATIVE)
         }
@@ -98,9 +99,9 @@ sealed class PagePrompt(
 
     /** `prompt()`: a line of text. */
     class Input internal constructor(
-        session: GeckoSession, site: String, val message: String, val defaultValue: String,
+        session: GeckoSession, val source: DialogSource, val message: String, val defaultValue: String,
         private val prompt: PromptDelegate.TextPrompt, result: GeckoResult<PromptResponse>,
-    ) : PagePrompt(session, site, prompt, result) {
+    ) : PagePrompt(session, source.site, prompt, result) {
         fun submit(text: String) = reply { prompt.confirm(text) }
     }
 
@@ -145,23 +146,28 @@ sealed class PagePrompt(
 
     /** A file field: the files it takes, whether several, and what the user can pick them from. */
     class Files internal constructor(
-        session: GeckoSession, site: String, val types: List<String>, val multiple: Boolean,
-        val sources: List<FileSource>,
+        session: GeckoSession, site: String, val types: AcceptedFiles, val multiple: Boolean,
+        val sources: List<FileSource>, private val uploads: UploadFiles,
         private val prompt: PromptDelegate.FilePrompt, result: GeckoResult<PromptResponse>,
     ) : PagePrompt(session, site, prompt, result) {
         /** Gives the page [uris], copied where it can read them; none, or none readable, is no answer. */
-        fun pick(context: Context, uris: List<Uri>) {
+        fun pick(uris: List<Uri>) {
             if (uris.isEmpty()) return dismiss()
-            val app = context.applicationContext
             replyInBackground {
-                val local = uris.mapNotNull { localCopy(app, it) }
+                val local = uris.mapNotNull { uploads.copyFor(session, it) }
                 when {
                     local.isEmpty() -> prompt.dismiss()
-                    multiple -> prompt.confirm(app, local.toTypedArray())
-                    else -> prompt.confirm(app, local.first())
+                    multiple -> prompt.confirm(uploads.context, local.toTypedArray())
+                    else -> prompt.confirm(uploads.context, local.first())
                 }
             }
         }
+
+        /** Where the camera app is to put a photo or a video for the page. */
+        fun newCapture(video: Boolean): UploadFiles.Capture = uploads.newCapture(session, video)
+
+        /** Gives the page the photo or video just taken. */
+        fun taken(capture: UploadFiles.Capture) = reply { prompt.confirm(uploads.context, Uri.fromFile(capture.file)) }
     }
 
     /** A page that would lose what the user typed asks before it is left. */
@@ -185,7 +191,15 @@ sealed class PagePrompt(
         session: GeckoSession, site: String, val target: String?,
         private val prompt: PromptDelegate.PopupPrompt, result: GeckoResult<PromptResponse>,
     ) : PagePrompt(session, site, prompt, result) {
+        internal var blocker: () -> Unit = {}
+
         fun open(yes: Boolean) = reply { prompt.confirm(if (yes) AllowOrDeny.ALLOW else AllowOrDeny.DENY) }
+
+        /** No, and no more windows from this site are asked about until the user reloads or goes elsewhere. */
+        fun block() {
+            blocker()
+            open(false)
+        }
     }
 
     /** `navigator.share()`: handed to Android's share sheet rather than asked about. */
@@ -208,23 +222,53 @@ private fun PromptDelegate.ChoicePrompt.Choice.node(): ChoiceNode =
  * Every question a page can put to the user, kept in [prompts] for the screen to show one at a time. Saving and
  * filling in passwords is the [logins] delegate's.
  */
-class PagePromptDelegate(private val logins: LoginPromptDelegate) : PromptDelegate {
+class PagePromptDelegate(private val logins: LoginPromptDelegate, private val uploads: UploadFiles) : PromptDelegate {
     private val _prompts = MutableStateFlow<List<PagePrompt>>(emptyList())
     val prompts: StateFlow<List<PagePrompt>> = _prompts
 
     /** The address of the page in the tab showing a session; set by the app. */
     @Volatile var addressOf: (GeckoSession) -> String? = { null }
 
-    private fun siteOf(session: GeckoSession): String =
-        addressOf(session)?.let { runCatching { Uri.parse(it).host }.getOrNull() }.orEmpty()
+    /** Told when a page puts a question to the user (true) and when it has its answer (false); set by the app. */
+    @Volatile var onAsking: (GeckoSession, Boolean) -> Unit = { _, _ -> }
 
-    /** Answers no for tabs no longer open; their pages are gone. */
-    fun dropAllBut(sessions: Collection<GeckoSession>) {
-        _prompts.value.filter { prompt -> sessions.none { it === prompt.session } }.forEach { it.dismiss() }
+    private fun hostIn(session: GeckoSession): String = addressOf(session)?.let(::siteOf).orEmpty()
+    private fun originIn(session: GeckoSession): String = addressOf(session)?.let(::originOf).orEmpty()
+    private fun sourceOf(session: GeckoSession, prompt: BasePrompt) = dialogSource(prompt.title, addressOf(session))
+
+    /** What a tab's pages have shown, and the sites the user has told to stop. */
+    private class InTab {
+        /** The run of alerts, confirms and prompts so far, and when the last was answered. */
+        var streak = 0
+        var answeredAt: Long? = null
+        val dialogsStopped = mutableSetOf<String>()
+        val popupsBlocked = mutableSetOf<String>()
+    }
+    private val tabs = WeakHashMap<GeckoSession, InTab>()
+    private fun inTab(session: GeckoSession) = tabs.getOrPut(session) { InTab() }
+
+    /** The user reloaded, went back or opened another page in the tab: a site told to stop may ask once more. */
+    fun userMovedOn(session: GeckoSession) {
+        tabs[session]?.run {
+            dialogsStopped.clear()
+            popupsBlocked.clear()
+        }
     }
 
-    private fun show(prompt: PagePrompt, base: BasePrompt) {
-        prompt.done = { finished -> _prompts.update { list -> list.filter { it !== finished } } }
+    /** The tab is closing; its pages' questions are answered no. */
+    fun closed(session: GeckoSession) {
+        _prompts.value.filter { it.session === session }.forEach { it.dismiss() }
+        logins.closed(session)
+        tabs.remove(session)
+    }
+
+    private fun show(prompt: PagePrompt, base: BasePrompt, onAnswered: () -> Unit = {}) {
+        onAsking(prompt.session, true)
+        prompt.done = { finished ->
+            onAnswered()
+            _prompts.update { list -> list.filter { it !== finished } }
+            onAsking(finished.session, false)
+        }
         base.delegate = object : PromptDelegate.PromptInstanceDelegate {
             override fun onPromptDismiss(dismissed: BasePrompt) = prompt.withdrawn()
         }
@@ -237,53 +281,42 @@ class PagePromptDelegate(private val logins: LoginPromptDelegate) : PromptDelega
         return result
     }
 
-    /** A page's run of alerts, confirms and prompts, and the address it was on when the user stopped them. */
-    private class Streak(var count: Int = 0, var answeredAt: Long? = null, var stoppedOn: String? = null)
-    private val streaks = WeakHashMap<GeckoSession, Streak>()
-
     /**
-     * [ask] for an alert, a confirm or a prompt: answered no at once while the user has stopped this page's
-     * dialogs, and offering to stop them once the page shows them one after another.
+     * [ask] for an alert, a confirm or a prompt: answered no at once while the user has stopped this site's
+     * dialogs, and offering to stop them once the page shows them one after another. The site is what counts, not
+     * the address: a page can change that itself, down to the part after the #, without the user doing anything.
      */
     private inline fun dialog(
         session: GeckoSession,
         base: BasePrompt,
         make: (GeckoResult<PromptResponse>) -> PagePrompt,
     ): GeckoResult<PromptResponse> {
-        val address = addressOf(session)
-        val streak = streaks.getOrPut(session) { Streak() }
-        if (streak.stoppedOn != null) {
-            if (streak.stoppedOn == address) return GeckoResult.fromValue(base.dismiss())
-            streak.stoppedOn = null
-        }
-        streak.count = nextStreak(streak.count, streak.answeredAt, SystemClock.elapsedRealtime())
+        val origin = originIn(session)
+        val tab = inTab(session)
+        if (origin in tab.dialogsStopped) return GeckoResult.fromValue(base.dismiss())
+        tab.streak = nextStreak(tab.streak, tab.answeredAt, SystemClock.elapsedRealtime())
         val result = GeckoResult<PromptResponse>()
         val prompt = make(result)
-        if (offersToStop(streak.count)) prompt.stopper = { streak.stoppedOn = address ?: "" }
-        show(prompt, base)
-        val finished = prompt.done
-        prompt.done = { answered ->
-            streak.answeredAt = SystemClock.elapsedRealtime()
-            finished(answered)
-        }
+        if (offersToStop(tab.streak)) prompt.stopper = { tab.dialogsStopped += origin }
+        show(prompt, base) { tab.answeredAt = SystemClock.elapsedRealtime() }
         return result
     }
 
     override fun onAlertPrompt(session: GeckoSession, prompt: PromptDelegate.AlertPrompt) =
-        dialog(session, prompt) { PagePrompt.Message(session, siteOf(session), prompt.message.orEmpty(), prompt, it) }
+        dialog(session, prompt) { PagePrompt.Message(session, sourceOf(session, prompt), prompt.message.orEmpty(), prompt, it) }
 
     override fun onButtonPrompt(session: GeckoSession, prompt: PromptDelegate.ButtonPrompt) =
-        dialog(session, prompt) { PagePrompt.Question(session, siteOf(session), prompt.message.orEmpty(), prompt, it) }
+        dialog(session, prompt) { PagePrompt.Question(session, sourceOf(session, prompt), prompt.message.orEmpty(), prompt, it) }
 
     override fun onTextPrompt(session: GeckoSession, prompt: PromptDelegate.TextPrompt) =
         dialog(session, prompt) {
-            PagePrompt.Input(session, siteOf(session), prompt.message.orEmpty(), prompt.defaultValue.orEmpty(), prompt, it)
+            PagePrompt.Input(session, sourceOf(session, prompt), prompt.message.orEmpty(), prompt.defaultValue.orEmpty(), prompt, it)
         }
 
     override fun onAuthPrompt(session: GeckoSession, prompt: PromptDelegate.AuthPrompt): GeckoResult<PromptResponse> {
         val options = prompt.authOptions
         val flags = options.flags
-        val where = runCatching { Uri.parse(options.uri).host }.getOrNull() ?: siteOf(session)
+        val where = options.uri?.let(::siteOf) ?: hostIn(session)
         return ask(prompt) {
             PagePrompt.SignIn(
                 session, where, prompt.message.orEmpty(),
@@ -297,7 +330,7 @@ class PagePromptDelegate(private val logins: LoginPromptDelegate) : PromptDelega
 
     override fun onChoicePrompt(session: GeckoSession, prompt: PromptDelegate.ChoicePrompt) = ask(prompt) {
         PagePrompt.Options(
-            session, siteOf(session),
+            session, hostIn(session),
             multiple = prompt.type == PromptDelegate.ChoicePrompt.Type.MULTIPLE,
             rows = optionRows(prompt.choices.map { choice -> choice.node() }),
             prompt = prompt, result = it,
@@ -314,7 +347,7 @@ class PagePromptDelegate(private val logins: LoginPromptDelegate) : PromptDelega
         }
         return ask(prompt) {
             PagePrompt.DateTime(
-                session, siteOf(session), kind, prompt.defaultValue.orEmpty(),
+                session, hostIn(session), kind, prompt.defaultValue.orEmpty(),
                 prompt.minValue?.takeIf { v -> v.isNotBlank() }, prompt.maxValue?.takeIf { v -> v.isNotBlank() }, prompt, it,
             )
         }
@@ -322,7 +355,7 @@ class PagePromptDelegate(private val logins: LoginPromptDelegate) : PromptDelega
 
     override fun onColorPrompt(session: GeckoSession, prompt: PromptDelegate.ColorPrompt) = ask(prompt) {
         PagePrompt.ColorPick(
-            session, siteOf(session), normalizeColor(prompt.defaultValue.orEmpty()) ?: "#000000",
+            session, hostIn(session), normalizeColor(prompt.defaultValue.orEmpty()) ?: "#000000",
             prompt.predefinedValues.orEmpty().mapNotNull(::normalizeColor), prompt, it,
         )
     }
@@ -334,25 +367,37 @@ class PagePromptDelegate(private val logins: LoginPromptDelegate) : PromptDelega
         val capture = prompt.capture != PromptDelegate.FilePrompt.Capture.NONE
         return ask(prompt) {
             PagePrompt.Files(
-                session, siteOf(session), types,
+                session, hostIn(session), types,
                 multiple = prompt.type == PromptDelegate.FilePrompt.Type.MULTIPLE,
                 sources = fileSources(types, capture),
+                uploads = uploads,
                 prompt = prompt, result = it,
             )
         }
     }
 
     override fun onBeforeUnloadPrompt(session: GeckoSession, prompt: PromptDelegate.BeforeUnloadPrompt) =
-        ask(prompt) { PagePrompt.LeavePage(session, siteOf(session), prompt, it) }
+        ask(prompt) { PagePrompt.LeavePage(session, hostIn(session), prompt, it) }
 
     override fun onRepostConfirmPrompt(session: GeckoSession, prompt: PromptDelegate.RepostConfirmPrompt) =
-        ask(prompt) { PagePrompt.Resend(session, siteOf(session), prompt, it) }
+        ask(prompt) { PagePrompt.Resend(session, hostIn(session), prompt, it) }
 
-    override fun onPopupPrompt(session: GeckoSession, prompt: PromptDelegate.PopupPrompt) =
-        ask(prompt) { PagePrompt.Popup(session, siteOf(session), prompt.targetUri, prompt, it) }
+    // A page does not wait for the answer, so it can ask for window after window; one question at a time is enough.
+    override fun onPopupPrompt(session: GeckoSession, prompt: PromptDelegate.PopupPrompt): GeckoResult<PromptResponse> {
+        val origin = originIn(session)
+        val tab = inTab(session)
+        if (origin in tab.popupsBlocked || _prompts.value.any { it is PagePrompt.Popup && it.session === session }) {
+            return GeckoResult.fromValue(prompt.confirm(AllowOrDeny.DENY))
+        }
+        return ask(prompt) { result ->
+            PagePrompt.Popup(session, hostIn(session), prompt.targetUri, prompt, result).apply {
+                blocker = { tab.popupsBlocked += origin }
+            }
+        }
+    }
 
     override fun onSharePrompt(session: GeckoSession, prompt: PromptDelegate.SharePrompt) =
-        ask(prompt) { PagePrompt.Share(session, siteOf(session), prompt.text, prompt.uri, prompt, it) }
+        ask(prompt) { PagePrompt.Share(session, hostIn(session), prompt.text, prompt.uri, prompt, it) }
 
     override fun onLoginSave(
         session: GeckoSession,

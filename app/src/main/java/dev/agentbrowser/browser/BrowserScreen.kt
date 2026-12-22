@@ -145,6 +145,7 @@ import dev.agentbrowser.chat.dragPanel
 import dev.agentbrowser.chat.panelBeside
 import dev.agentbrowser.chat.sidePanelWidth
 import dev.agentbrowser.chat.restPanel
+import dev.agentbrowser.chat.showsRunningStrip
 import dev.agentbrowser.page.await
 import dev.agentbrowser.passwords.LoginPromptDelegate
 import dev.agentbrowser.passwords.LoginPromptDialog
@@ -256,8 +257,10 @@ fun BrowserScreen(
     val findState = remember { mutableStateOf<TextFieldValue?>(null) }
     var finding by findState
     val findNext = remember { Channel<Boolean>(Channel.CONFLATED) }
-    // A search belongs to the page it was made on.
-    LaunchedEffect(url, tab.id) {
+    // A search belongs to the page it was made on, though not to its address: some pages change that as they are
+    // scrolled, which stepping through the matches does.
+    val pageLoads by tab.pages.collectAsState()
+    LaunchedEffect(tab.id, pageLoads) {
         if (finding != null) {
             finding = null
             controller.clearFind()
@@ -415,7 +418,7 @@ fun BrowserScreen(
         val floatBar = !fullChat && !fullScreen
         val barHeight = with(LocalDensity.current) { barPx.toDp() }
         val bottomPanel = chatOpen && !side && !fullScreen
-        val strip = agentRunning && !chatOpen && !fullScreen
+        val strip = showsRunningStrip(agentRunning, chatOpen, fullScreen)
         // The lowest thing in the column makes room for a floating bar; when that is the page, the page is told.
         val pageAtFoot = !bottomPanel && !strip && pendingConfirm == null
         val pageUnderBar = if (floatBar && pageAtFoot) barPx else 0
@@ -483,7 +486,7 @@ fun BrowserScreen(
                     if (bottomPanel) {
                         panel(Modifier.weight(if (fullChat) 1f else chatFraction.coerceIn(0.05f, 0.95f)), true, suggestions, footInset)
                     } else if (strip) {
-                        RunningStrip(onOpen = { chatOpen = true }, onStop = chat::stop, modifier = Modifier.padding(bottom = footInset))
+                        RunningStrip(onOpen = { chatOpen = true; controller.exitFullScreen() }, onStop = chat::stop, modifier = Modifier.padding(bottom = footInset))
                     }
                 }
             }
@@ -576,9 +579,11 @@ private fun CommandBar(
             if (draft != null) {
                 // Pages that match what is typed, from bookmarks and the history, above the field.
                 var suggestions by remember { mutableStateOf(emptyList<Suggestion>()) }
+                // The field opens with the page's own address in it, which nobody has typed.
+                val untouched = remember { draft.text }
                 LaunchedEffect(draft.text) {
                     delay(80)
-                    suggestions = suggestionsFor(draft.text)
+                    suggestions = if (draft.text == untouched) emptyList() else suggestionsFor(draft.text)
                 }
                 if (suggestions.isNotEmpty() && draft.text.isNotBlank()) {
                     Column(Modifier.fillMaxWidth().heightIn(max = 280.dp).verticalScroll(rememberScrollState())) {
