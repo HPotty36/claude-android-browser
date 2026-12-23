@@ -223,4 +223,15 @@ class UpdaterTest {
         listOf(UpdateState.Idle, UpdateState.Checking, UpdateState.UpToDate, UpdateState.Failed(null))
             .forEach { assertFalse(it.toString(), it.hasUpdate) }
     }
+
+    @Test fun oversizedStreamFailsAndCleansUp() = runBlocking {
+        server.enqueue(json(releaseJson()))
+        server.enqueue(MockResponse().setBody(Buffer().write(apkBytes + ByteArray(64))))
+        val updater = updater()
+        updater.check()
+        updater.downloadAndInstall()
+        assertEquals(UpdateState.Failed(release()), updater.state.value)
+        assertTrue(installed.isEmpty())
+        assertEquals(emptyList<String>(), files())
+    }
 }

@@ -14,6 +14,7 @@ class BrowsingHistory(private val history: HistoryRepository, private val scope:
     }
 
     override fun getVisited(session: GeckoSession, urls: Array<out String>): GeckoResult<BooleanArray> {
+        if (session.settings.usePrivateMode) return GeckoResult.fromValue(BooleanArray(urls.size))
         val result = GeckoResult<BooleanArray>()
         scope.launch {
             result.complete(runCatching { history.visited(urls.toList()) }.getOrElse { BooleanArray(urls.size) })

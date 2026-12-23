@@ -25,9 +25,11 @@ fun externalLinkLabel(uri: String): String {
     val link = uri.trim()
     val scheme = schemeOf(link) ?: return link
     if (scheme == "intent") {
-        val parameters = link.substringAfter("#Intent;", "").split(';')
-        parameters.firstOrNull { it.startsWith("package=") }?.let { return it.removePrefix("package=") }
-        val target = parameters.firstOrNull { it.startsWith("scheme=") }?.removePrefix("scheme=") ?: return "intent:"
+        // Match Android's Intent.parseUri: only parameters before ";end" count, and later duplicates override earlier ones.
+        val block = link.substringAfter("#Intent;", "").substringBefore(";end")
+        val parameters = block.split(';')
+        parameters.lastOrNull { it.startsWith("package=") }?.removePrefix("package=")?.takeIf { it.isNotEmpty() }?.let { return it }
+        val target = parameters.lastOrNull { it.startsWith("scheme=") }?.removePrefix("scheme=")?.takeIf { it.isNotEmpty() } ?: return "intent:"
         return "$target://${hostOf(link)}"
     }
     return if (link.contains("://")) "$scheme://${hostOf(link)}" else "$scheme:"

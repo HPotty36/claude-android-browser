@@ -2,17 +2,29 @@ package dev.agentbrowser.update
 
 import java.io.File
 import java.io.IOException
+import java.net.URI
 import java.security.MessageDigest
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.coroutines.coroutineContext
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
 
 const val RELEASE_URL = "https://api.github.com/repos/HPotty36/claude-android-browser/releases/latest"
 private const val DAY_MS = 24 * 60 * 60 * 1000L
+private const val MAX_APK_BYTES = 300L * 1024 * 1024
+private val ALLOWED_RELEASE_HOSTS = setOf(
+    "github.com",
+    "objects.githubusercontent.com",
+    "release-assets.githubusercontent.com",
+    "github-releases.githubusercontent.com",
+)
 
 sealed interface UpdateState {
     data object Idle : UpdateState
@@ -48,19 +60,22 @@ class Updater(
     private val lastCheck: () -> Long,
     private val saveLastCheck: (Long) -> Unit,
     private val releaseUrl: String = RELEASE_URL,
-    private val http: OkHttpClient = OkHttpClient(),
+    private val http: OkHttpClient = OkHttpClient.Builder().followSslRedirects(false).build(),
 ) {
     private val _state = MutableStateFlow<UpdateState>(UpdateState.Idle)
     val state: StateFlow<UpdateState> = _state
+    private val mutex = Mutex()
 
     private val busy: Boolean
         get() = _state.value.let {
             it is UpdateState.Checking || it is UpdateState.Downloading || it is UpdateState.Installing
         }
 
+    private val enforceReleaseHost: Boolean get() = releaseUrl == RELEASE_URL
+
     /** Asks GitHub for the latest release. A silent check leaves no trace when it fails. */
-    suspend fun check(silent: Boolean = false) {
-        if (!enabled || busy) return
+    suspend fun check(silent: Boolean = false) = mutex.withLock {
+        if (!enabled || busy) return@withLock
         val before = _state.value
         _state.value = UpdateState.Checking
         _state.value = try {
@@ -86,12 +101,12 @@ class Updater(
     }
 
     /** Downloads the release that was found, verifies it and passes it to the installer. */
-    suspend fun downloadAndInstall() {
-        if (!enabled) return
+    suspend fun downloadAndInstall() = mutex.withLock {
+        if (!enabled) return@withLock
         val release = when (val s = _state.value) {
             is UpdateState.Available -> s.release
-            is UpdateState.Failed -> s.release ?: return
-            else -> return
+            is UpdateState.Failed -> s.release ?: return@withLock
+            else -> return@withLock
         }
         _state.value = UpdateState.Downloading(release, 0f)
         try {
@@ -122,7 +137,23 @@ class Updater(
         }
     }
 
-    private fun download(release: Release): File {
+    private fun validateReleaseForDownload(release: Release) {
+        if (release.apkSize !in 1..MAX_APK_BYTES) throw IOException("unexpected release size: ${release.apkSize}")
+        if (enforceReleaseHost) {
+            val parsed = runCatching { URI(release.apkUrl) }.getOrNull()
+            val scheme = parsed?.scheme?.lowercase()
+            val host = parsed?.host?.lowercase()
+            if (scheme != "https" || host !in ALLOWED_RELEASE_HOSTS) {
+                throw IOException("untrusted release download host")
+            }
+            if (release.sha256.isNullOrBlank()) {
+                throw IOException("release digest is missing")
+            }
+        }
+    }
+
+    private suspend fun download(release: Release): File {
+        validateReleaseForDownload(release)
         // The version comes from a tag; keep it from naming a path outside the directory.
         val name = "agentic-browser-${release.version.replace(Regex("[^0-9A-Za-z._-]"), "_")}.apk"
         val apk = File(dir, name)
@@ -139,14 +170,14 @@ class Updater(
                         val buffer = ByteArray(64 * 1024)
                         var total = 0L
                         while (true) {
+                            coroutineContext.ensureActive()
                             val read = source.read(buffer)
                             if (read < 0) break
-                            out.write(buffer, 0, read)
                             total += read
-                            if (release.apkSize > 0) {
-                                val fraction = (total.toFloat() / release.apkSize).coerceIn(0f, 1f)
-                                _state.value = UpdateState.Downloading(release, fraction)
-                            }
+                            if (total > release.apkSize) throw IOException("download exceeded advertised release size")
+                            out.write(buffer, 0, read)
+                            val fraction = (total.toFloat() / release.apkSize).coerceIn(0f, 1f)
+                            _state.value = UpdateState.Downloading(release, fraction)
                         }
                     }
                 }
@@ -163,7 +194,7 @@ class Updater(
 
     private fun matches(file: File, release: Release): Boolean {
         if (file.length() != release.apkSize) return false
-        val expected = release.sha256 ?: return true
+        val expected = release.sha256 ?: return !enforceReleaseHost
         val digest = MessageDigest.getInstance("SHA-256")
         file.inputStream().use { input ->
             val buffer = ByteArray(64 * 1024)

@@ -99,6 +99,11 @@ sealed class SiteAsk(
     /** Whether [other] is the same question put twice, which one answer settles. */
     internal open fun isLike(other: SiteAsk) = session === other.session && asker.key == other.asker.key && wants == other.wants
 
+    /** Passes the answer on to the engine once, without recursing back into [SitePermissions.answered]. */
+    internal fun settleDirectly(reply: SiteReply) {
+        if (done.compareAndSet(false, true)) tell(reply)
+    }
+
     /** Passes the answer on to the engine. */
     internal abstract fun tell(reply: SiteReply)
 
@@ -144,6 +149,8 @@ sealed class SiteAsk(
     }
 }
 
+private const val MAX_PENDING_ASKS_PER_SESSION = 64
+
 private fun mediaWants(cameras: List<MediaDevice>, microphones: List<MediaDevice>): Set<SiteAccess> =
     setOfNotNull(SiteAccess.CAMERA.takeIf { cameras.isNotEmpty() }, SiteAccess.MICROPHONE.takeIf { microphones.isNotEmpty() })
 
@@ -179,8 +186,8 @@ class SitePermissions(private val scope: CoroutineScope) : PermissionDelegate {
         val answers = TabAnswers()
         /** The camera the user chose, by site and by the camera the page would have had first. */
         val cameras = mutableMapOf<String, String>()
-        /** What the engine wrote down, by permission and address. */
-        val written = mutableMapOf<Pair<Int, String>, ContentPermission>()
+        /** What the engine wrote down, by permission, address and third-party origin. */
+        val written = mutableMapOf<Triple<Int, String, String>, ContentPermission>()
     }
     private val tabs = WeakHashMap<GeckoSession, InTab>()
     private fun inTab(session: GeckoSession) = tabs.getOrPut(session) { InTab() }
@@ -188,7 +195,11 @@ class SitePermissions(private val scope: CoroutineScope) : PermissionDelegate {
     private fun cameraKey(key: String, cameras: List<MediaDevice>) = "$key ${cameras.firstOrNull()?.id}"
 
     private fun answered(ask: SiteAsk, reply: SiteReply) {
-        _asks.update { list -> list.filter { it !== ask } }
+        var duplicates: List<SiteAsk> = emptyList()
+        _asks.update { list ->
+            duplicates = list.filter { it !== ask && it.isLike(ask) }
+            list.filter { it !== ask && !it.isLike(ask) }
+        }
         onMain {
             val tab = inTab(ask.session)
             when (reply) {
@@ -200,10 +211,10 @@ class SitePermissions(private val scope: CoroutineScope) : PermissionDelegate {
                 SiteReply.NOT_NOW -> Unit
             }
             ask.tell(reply)
-            // A page may have asked the same thing many times over while the question was on screen.
-            _asks.value.filter { it.isLike(ask) }.forEach { same ->
+            // A page may have asked the same thing many times while the question was on screen; settle iteratively.
+            for (same in duplicates) {
                 if (same is SiteAsk.Media && ask is SiteAsk.Media) same.chosen = ask.chosen
-                same.answer(reply)
+                same.settleDirectly(reply)
             }
         }
     }
@@ -213,10 +224,29 @@ class SitePermissions(private val scope: CoroutineScope) : PermissionDelegate {
         tabs[session]?.answers?.userMovedOn()
     }
 
+    /** Forgets every permission answer kept across open tabs (used when clearing browsing data). */
+    fun clearAll() {
+        onMain {
+            tabs.values.forEach { tab ->
+                tab.answers.clear()
+                tab.cameras.clear()
+                tab.written.values.forEach { forget(it) }
+                tab.written.clear()
+            }
+        }
+    }
+
     /** The tab is closing: its questions are answered no, and nothing said in it is kept. */
     fun closed(session: GeckoSession) {
-        _asks.value.filter { it.session === session }.forEach { it.refuse() }
-        tabs.remove(session)?.written?.values?.forEach { forget(it) }
+        var pendingForSession: List<SiteAsk> = emptyList()
+        _asks.update { list ->
+            pendingForSession = list.filter { it.session === session }
+            list.filter { it.session !== session }
+        }
+        onMain {
+            pendingForSession.forEach { it.settleDirectly(SiteReply.NOT_NOW) }
+            tabs.remove(session)?.written?.values?.forEach { forget(it) }
+        }
     }
 
     override fun onAndroidPermissionsRequest(
@@ -234,13 +264,16 @@ class SitePermissions(private val scope: CoroutineScope) : PermissionDelegate {
             callback.reject()
             return
         }
-        scope.launch { if (request(wanted)) callback.grant() else callback.reject() }
+        scope.launch {
+            val granted = runCatching { request(wanted) }.getOrDefault(false)
+            if (granted) callback.grant() else callback.reject()
+        }
     }
 
     override fun onContentPermissionRequest(session: GeckoSession, perm: ContentPermission): GeckoResult<Int> {
         val tab = inTab(session)
         // A private tab's answers go with the tab; the engine writes the others down for good.
-        if (!perm.privateMode) tab.written[perm.permission to perm.uri] = perm
+        if (!perm.privateMode) tab.written[Triple(perm.permission, perm.uri, perm.thirdPartyOrigin.orEmpty())] = perm
         return when (val answer = contentAnswer(perm.permission)) {
             ContentAnswer.Allow -> GeckoResult.fromValue(ContentPermission.VALUE_ALLOW)
             ContentAnswer.Deny -> GeckoResult.fromValue(ContentPermission.VALUE_DENY)
@@ -249,8 +282,13 @@ class SitePermissions(private val scope: CoroutineScope) : PermissionDelegate {
                 when (tab.answers.about(asker.key, setOf(answer.access))) {
                     TabAnswers.Said.Allowed -> GeckoResult.fromValue(ContentPermission.VALUE_ALLOW)
                     TabAnswers.Said.Blocked -> GeckoResult.fromValue(ContentPermission.VALUE_DENY)
-                    TabAnswers.Said.Nothing -> GeckoResult<Int>().also { result ->
-                        _asks.update { it + SiteAsk.Access(session, asker, answer.access, ::answered, result) }
+                    TabAnswers.Said.Nothing -> {
+                        if (_asks.value.count { it.session === session } >= MAX_PENDING_ASKS_PER_SESSION) {
+                            return GeckoResult.fromValue(ContentPermission.VALUE_DENY)
+                        }
+                        GeckoResult<Int>().also { result ->
+                            _asks.update { it + SiteAsk.Access(session, asker, answer.access, ::answered, result) }
+                        }
                     }
                 }
             }
@@ -273,13 +311,16 @@ class SitePermissions(private val scope: CoroutineScope) : PermissionDelegate {
             return
         }
         val tab = inTab(session)
-        val asker = Asker(originOf(uri), siteOf(uri))
+        val site = siteOf(uri)
+        val inside = addressOf(session)?.let(::siteOf)?.takeIf { it.isNotEmpty() && it != site }
+        val asker = Asker(originOf(uri), site, inside = inside)
         val camera = tab.cameras[cameraKey(asker.key, cameras)]?.takeIf { id -> cameras.any { it.id == id } }
         val said = tab.answers.about(asker.key, mediaWants(cameras, microphones))
         when {
             said == TabAnswers.Said.Blocked -> callback.reject()
             said == TabAnswers.Said.Allowed && (cameras.isEmpty() || camera != null) ->
                 callback.grant(camera, microphones.firstOrNull()?.id)
+            _asks.value.count { it.session === session } >= MAX_PENDING_ASKS_PER_SESSION -> callback.reject()
             else -> _asks.update { it + SiteAsk.Media(session, asker, cameras, microphones, ::answered, callback) }
         }
     }

@@ -2,7 +2,6 @@ package dev.agentbrowser.prompt
 
 import android.Manifest
 import android.app.Activity
-import android.content.ActivityNotFoundException
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -37,6 +36,7 @@ import androidx.compose.material.icons.outlined.Videocam
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.DatePicker
+import androidx.compose.material3.DatePickerDefaults
 import androidx.compose.material3.DatePickerDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -53,6 +53,7 @@ import androidx.compose.material3.rememberTimePickerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -173,6 +174,9 @@ private fun SignInDialog(prompt: PagePrompt.SignIn) {
         title = { Text(s.signInTo(prompt.site), style = MaterialTheme.typography.titleMedium) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                if (prompt.message.isNotBlank()) {
+                    Text(prompt.message.take(200), style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 if (prompt.failedBefore) Text(s.signInFailed, color = MaterialTheme.colorScheme.error)
                 if (prompt.needsUsername) {
                     OutlinedTextField(username, { username = it }, label = { Text(s.username) }, singleLine = true, modifier = Modifier.fillMaxWidth())
@@ -238,65 +242,67 @@ private fun OptionsDialog(prompt: PagePrompt.Options) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun DateTimeDialog(prompt: PagePrompt.DateTime) {
-    val s = LocalStrings.current
-    val context = LocalContext.current
-    val kind = prompt.kind
-    var day by remember(prompt) { mutableStateOf(parseDay(kind, prompt.value)) }
-    var choosingTime by remember(prompt) { mutableStateOf(kind == DateKind.TIME) }
-    val clear: @Composable () -> Unit = {
-        if (prompt.value.isNotEmpty()) TextButton(onClick = prompt::clear) { Text(s.clear) }
-    }
-    if (!choosingTime) {
-        val min = parseDay(kind, prompt.min)
-        val max = parseDay(kind, prompt.max)
-        val state = rememberDatePickerState(
-            initialSelectedDateMillis = day?.let(::utcMillis),
-            selectableDates = object : SelectableDates {
-                override fun isSelectableDate(utcTimeMillis: Long): Boolean {
-                    return inRange(kind, dayOfUtcMillis(utcTimeMillis), min, max)
-                }
-            },
-        )
-        DatePickerDialog(
-            onDismissRequest = prompt::dismiss,
-            confirmButton = {
-                TextButton(
-                    enabled = state.selectedDateMillis != null,
-                    onClick = {
-                        val picked = state.selectedDateMillis?.let(::dayOfUtcMillis) ?: return@TextButton
-                        if (kind == DateKind.DATE_TIME) {
-                            day = picked
-                            choosingTime = true
-                        } else {
-                            prompt.set(formatValue(kind, picked, null))
-                        }
-                    },
-                ) { Text(s.ok) }
-            },
-            dismissButton = {
-                Row {
-                    clear()
-                    TextButton(onClick = prompt::dismiss) { Text(s.cancel) }
-                }
-            },
-        ) { DatePicker(state) }
-    } else {
-        val time = parseClock(kind, prompt.value) ?: LocalTime.now().withSecond(0).withNano(0)
-        val state = rememberTimePickerState(time.hour, time.minute, is24Hour = DateFormat.is24HourFormat(context))
-        AlertDialog(
-            onDismissRequest = prompt::dismiss,
-            title = { Text(s.setTime, style = MaterialTheme.typography.titleMedium) },
-            text = { TimePicker(state) },
-            confirmButton = {
-                TextButton(onClick = { prompt.set(formatValue(kind, day, LocalTime.of(state.hour, state.minute))) }) { Text(s.ok) }
-            },
-            dismissButton = {
-                Row {
-                    clear()
-                    TextButton(onClick = prompt::dismiss) { Text(s.cancel) }
-                }
-            },
-        )
+    key(prompt) {
+        val s = LocalStrings.current
+        val context = LocalContext.current
+        val kind = prompt.kind
+        var day by remember(prompt) { mutableStateOf(parseDay(kind, prompt.value)) }
+        var choosingTime by remember(prompt) { mutableStateOf(kind == DateKind.TIME) }
+        val clear: @Composable () -> Unit = {
+            if (prompt.value.isNotEmpty()) TextButton(onClick = prompt::clear) { Text(s.clear) }
+        }
+        if (!choosingTime) {
+            val min = parseDay(kind, prompt.min)
+            val max = parseDay(kind, prompt.max)
+            val state = rememberDatePickerState(
+                initialSelectedDateMillis = day?.takeIf { it.year in DatePickerDefaults.YearRange }?.let(::utcMillis),
+                selectableDates = object : SelectableDates {
+                    override fun isSelectableDate(utcTimeMillis: Long): Boolean {
+                        return inRange(kind, dayOfUtcMillis(utcTimeMillis), min, max)
+                    }
+                },
+            )
+            DatePickerDialog(
+                onDismissRequest = prompt::dismiss,
+                confirmButton = {
+                    TextButton(
+                        enabled = state.selectedDateMillis != null,
+                        onClick = {
+                            val picked = state.selectedDateMillis?.let(::dayOfUtcMillis) ?: return@TextButton
+                            if (kind == DateKind.DATE_TIME) {
+                                day = picked
+                                choosingTime = true
+                            } else {
+                                prompt.set(formatValue(kind, picked, null))
+                            }
+                        },
+                    ) { Text(s.ok) }
+                },
+                dismissButton = {
+                    Row {
+                        clear()
+                        TextButton(onClick = prompt::dismiss) { Text(s.cancel) }
+                    }
+                },
+            ) { DatePicker(state) }
+        } else {
+            val time = parseClock(kind, prompt.value) ?: LocalTime.now().withSecond(0).withNano(0)
+            val state = rememberTimePickerState(time.hour, time.minute, is24Hour = DateFormat.is24HourFormat(context))
+            AlertDialog(
+                onDismissRequest = prompt::dismiss,
+                title = { Text(s.setTime, style = MaterialTheme.typography.titleMedium) },
+                text = { TimePicker(state) },
+                confirmButton = {
+                    TextButton(onClick = { prompt.set(formatValue(kind, day, LocalTime.of(state.hour, state.minute))) }) { Text(s.ok) }
+                },
+                dismissButton = {
+                    Row {
+                        clear()
+                        TextButton(onClick = prompt::dismiss) { Text(s.cancel) }
+                    }
+                },
+            )
+        }
     }
 }
 
@@ -362,12 +368,16 @@ private class PickFiles : ActivityResultContract<Pair<Array<String>, Boolean>, L
 private fun FilesPrompt(prompt: PagePrompt.Files) {
     val s = LocalStrings.current
     val context = LocalContext.current
-    var launched by remember(prompt) { mutableStateOf(false) }
-    var target by remember(prompt) { mutableStateOf<UploadFiles.Capture?>(null) }
-    var waitingFor by remember(prompt) { mutableStateOf<FileSource?>(null) }
+    var launched by remember(prompt) { mutableStateOf(prompt.launched) }
     val taken: (Boolean) -> Unit = { ok ->
-        val capture = target
-        if (ok && capture != null) prompt.taken(capture) else prompt.dismiss()
+        val capture = prompt.pendingCapture
+        prompt.pendingCapture = null
+        if (ok && capture != null) {
+            prompt.taken(capture)
+        } else {
+            capture?.file?.delete()
+            prompt.dismiss()
+        }
     }
     val pickFiles = rememberLauncherForActivityResult(PickFiles()) { uris -> prompt.pick(uris) }
     val photo = rememberLauncherForActivityResult(ActivityResultContracts.TakePicture(), taken)
@@ -375,11 +385,18 @@ private fun FilesPrompt(prompt: PagePrompt.Files) {
 
     fun camera(source: FileSource) {
         val capture = prompt.newCapture(video = source == FileSource.VIDEO)
-        target = capture
-        if (source == FileSource.VIDEO) video.launch(capture.uri) else photo.launch(capture.uri)
+        prompt.pendingCapture = capture
+        try {
+            if (source == FileSource.VIDEO) video.launch(capture.uri) else photo.launch(capture.uri)
+        } catch (e: Exception) {
+            prompt.pendingCapture = null
+            capture.file.delete()
+            throw e
+        }
     }
     val permission = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        val source = waitingFor
+        val source = prompt.waitingFor
+        prompt.waitingFor = null
         if (granted && source != null) {
             runCatching { camera(source) }.onFailure { prompt.dismiss() }
         } else {
@@ -392,24 +409,25 @@ private fun FilesPrompt(prompt: PagePrompt.Files) {
     }
 
     fun start(source: FileSource) {
+        prompt.launched = true
         launched = true
         try {
             when {
                 source == FileSource.FILES -> pickFiles.launch(pickerTypes(prompt.types) to prompt.multiple)
                 context.checkSelfPermission(Manifest.permission.CAMERA) == PackageManager.PERMISSION_GRANTED -> camera(source)
                 else -> {
-                    waitingFor = source
+                    prompt.waitingFor = source
                     permission.launch(Manifest.permission.CAMERA)
                 }
             }
-        } catch (_: ActivityNotFoundException) {
+        } catch (_: Exception) {
             prompt.dismiss()
         }
     }
 
     val only = prompt.sources.singleOrNull()
     if (only != null) {
-        LaunchedEffect(prompt) { start(only) }
+        LaunchedEffect(prompt) { if (!prompt.launched) start(only) }
     } else if (!launched) {
         AlertDialog(
             onDismissRequest = prompt::dismiss,

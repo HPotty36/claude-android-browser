@@ -176,4 +176,26 @@ class XMediaTest {
         store.take(page, "https://x.com/who/status/100")
         assertEquals(360, store.postAt("https://x.com/who/status/100")!!.videos.single().best.height)
     }
+
+    @Test fun privateAndNormalPostsAreIsolatedAndClearedSeparately() {
+        val store = XVideos()
+        store.take(detail(post("10", "pub", "", video(variant(1, "320x180")))), private = false)
+        store.take(detail(post("20", "sec", "", video(variant(1, "640x360")))), private = true)
+        assertEquals("10", store.postAt("https://x.com/pub/status/10", private = false)?.id)
+        assertNull(store.postAt("https://x.com/pub/status/10", private = true))
+        assertEquals("20", store.postAt("https://x.com/sec/status/20", private = true)?.id)
+        assertNull(store.postAt("https://x.com/sec/status/20", private = false))
+
+        store.clearPrivate()
+        assertNull(store.postAt("https://x.com/sec/status/20", private = true))
+        assertEquals("10", store.postAt("https://x.com/pub/status/10", private = false)?.id)
+
+        store.clear()
+        assertNull(store.postAt("https://x.com/pub/status/10", private = false))
+    }
+
+    @Test fun xFileNameStripsPathSeparatorsFromAuthorAndId() {
+        val dirty = XPost("../100", "../evil/user", "", listOf(XVideo(null, null, false, listOf(XVariant("https://v/a.mp4", 1, 0, 0)))))
+        assertEquals("eviluser-100.mp4", xFileName(dirty, 0, 1))
+    }
 }

@@ -5,13 +5,15 @@ import android.graphics.BitmapFactory
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Rect
+import android.util.LruCache
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import java.io.File
 import java.net.URI
-import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -46,6 +48,8 @@ fun iconFileName(pageUrl: String): String? {
 }
 
 private const val ICON_PX = 96
+private const val MAX_DECODE_PX = 512
+private const val MEMORY_CACHE_LIMIT = 128
 private const val RETRY_MS = 24 * 60 * 60 * 1000L
 
 /**
@@ -56,34 +60,49 @@ class SiteIcons(
     private val dir: File,
     private val http: OkHttpClient = OkHttpClient.Builder().callTimeout(15, TimeUnit.SECONDS).build(),
 ) {
-    private val loaded = ConcurrentHashMap<String, ImageBitmap>()
+    private val loaded = LruCache<String, ImageBitmap>(MEMORY_CACHE_LIMIT)
+    private val stripes = Array(16) { Mutex() }
+
+    private fun lockFor(name: String): Mutex = stripes[(name.hashCode() and Int.MAX_VALUE) % stripes.size]
 
     /** The icon already kept for [pageUrl]'s site, without asking the site for one. */
     suspend fun cached(pageUrl: String): ImageBitmap? = withContext(Dispatchers.IO) {
         val name = iconFileName(pageUrl) ?: return@withContext null
-        loaded[name] ?: File(dir, name).takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.path) }?.asImageBitmap()?.also { loaded[name] = it }
+        loaded.get(name) ?: File(dir, name).takeIf { it.exists() }?.let { BitmapFactory.decodeFile(it.path) }?.asImageBitmap()?.also {
+            loaded.put(name, it)
+        }
     }
 
     /** [pageUrl]'s site icon, asked of the site the first time. */
     suspend fun icon(pageUrl: String): ImageBitmap? = withContext(Dispatchers.IO) {
         val name = iconFileName(pageUrl) ?: return@withContext null
-        loaded[name]?.let { return@withContext it }
-        val file = File(dir, name)
-        val missing = File(dir, "$name.missing")
-        val bitmap = when {
-            file.exists() -> BitmapFactory.decodeFile(file.path)
-            missing.exists() && System.currentTimeMillis() - missing.lastModified() < RETRY_MS -> null
-            else -> fetch(pageUrl).also { fetched ->
-                dir.mkdirs()
-                if (fetched == null) {
-                    missing.writeText("")
-                } else {
-                    file.outputStream().use { fetched.compress(Bitmap.CompressFormat.PNG, 100, it) }
-                    missing.delete()
+        loaded.get(name)?.let { return@withContext it }
+        lockFor(name).withLock {
+            loaded.get(name)?.let { return@withLock it }
+            val file = File(dir, name)
+            val missing = File(dir, "$name.missing")
+            val bitmap = when {
+                file.exists() -> BitmapFactory.decodeFile(file.path)
+                missing.exists() && System.currentTimeMillis() - missing.lastModified() < RETRY_MS -> null
+                else -> fetch(pageUrl).also { fetched ->
+                    dir.mkdirs()
+                    if (fetched == null) {
+                        missing.writeText("")
+                    } else {
+                        val tmp = File(dir, "$name.tmp")
+                        val written = runCatching {
+                            tmp.outputStream().use { fetched.compress(Bitmap.CompressFormat.PNG, 100, it) }
+                            if (!tmp.renameTo(file)) {
+                                tmp.copyTo(file, overwrite = true)
+                                tmp.delete()
+                            }
+                        }.isSuccess
+                        if (written) missing.delete() else tmp.delete()
+                    }
                 }
-            }
-        } ?: return@withContext null
-        bitmap.asImageBitmap().also { loaded[name] = it }
+            } ?: return@withLock null
+            bitmap.asImageBitmap().also { loaded.put(name, it) }
+        }
     }
 
     private fun get(url: String, limit: Long): Pair<String, ByteArray>? = runCatching {
@@ -99,13 +118,28 @@ class SiteIcons(
         }
     }.getOrNull()
 
+    private fun decodeScaled(bytes: ByteArray): Bitmap? {
+        val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+        BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+        val maxSide = maxOf(bounds.outWidth, bounds.outHeight)
+        if (bounds.outWidth < 16 || bounds.outHeight < 16 || maxSide <= 0) return null
+        var sample = 1
+        while (maxSide / (sample * 2) >= MAX_DECODE_PX) sample *= 2
+        val opts = BitmapFactory.Options().apply { inSampleSize = sample }
+        return BitmapFactory.decodeByteArray(bytes, 0, bytes.size, opts)
+    }
+
     private fun fetch(pageUrl: String): Bitmap? {
         val (finalUrl, page) = get(pageUrl, 512 * 1024) ?: (pageUrl to ByteArray(0))
         for (candidate in iconCandidates(String(page, Charsets.UTF_8), finalUrl)) {
             val (_, bytes) = get(candidate, 1024 * 1024) ?: continue
-            val decoded = BitmapFactory.decodeByteArray(bytes, 0, bytes.size) ?: continue
-            if (decoded.width < 16 || decoded.height < 16) continue
-            return square(decoded)
+            val decoded = decodeScaled(bytes) ?: continue
+            val squared = try {
+                if (decoded.width < 16 || decoded.height < 16) null else square(decoded)
+            } finally {
+                decoded.recycle()
+            }
+            if (squared != null) return squared
         }
         return null
     }
@@ -120,8 +154,8 @@ class SiteIcons(
             .count { (x, y) -> android.graphics.Color.alpha(source.getPixel(x, y)) < 128 } >= 3
         if (clear) out.eraseColor(android.graphics.Color.WHITE)
         val scale = ICON_PX.toFloat() / maxOf(source.width, source.height)
-        val w = (source.width * scale).toInt()
-        val h = (source.height * scale).toInt()
+        val w = (source.width * scale).toInt().coerceAtLeast(1)
+        val h = (source.height * scale).toInt().coerceAtLeast(1)
         val left = (ICON_PX - w) / 2
         val top = (ICON_PX - h) / 2
         Canvas(out).drawBitmap(source, null, Rect(left, top, left + w, top + h), Paint(Paint.FILTER_BITMAP_FLAG))

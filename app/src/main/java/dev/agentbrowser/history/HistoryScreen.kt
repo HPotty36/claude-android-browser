@@ -43,6 +43,7 @@ import dev.agentbrowser.ui.SectionLabel
 import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private val CLOCK = DateTimeFormatter.ofPattern("HH:mm")
@@ -57,6 +58,7 @@ fun HistoryScreen(history: HistoryRepository, onOpen: (String) -> Unit, onBack: 
     val changes by history.changes.collectAsState()
     val text = query.text.trim()
     val entries by produceState<List<HistoryEntry>?>(null, text, changes) {
+        if (text.isNotEmpty()) delay(120)
         value = if (text.isEmpty()) history.recent(500) else history.search(text, 500)
     }
     var confirmClear by remember { mutableStateOf(false) }
@@ -92,9 +94,11 @@ fun HistoryScreen(history: HistoryRepository, onOpen: (String) -> Unit, onBack: 
                 }
                 return@Column
             }
-            val now = System.currentTimeMillis()
-            val zone = ZoneId.systemDefault()
-            val days = list.orEmpty().groupBy { visitDay(it.visitedAt, now, zone) }
+            val zone = remember { ZoneId.systemDefault() }
+            val days = remember(list, zone) {
+                val now = System.currentTimeMillis()
+                list.orEmpty().groupBy { visitDay(it.visitedAt, now, zone) }
+            }
             LazyColumn(Modifier.fillMaxSize()) {
                 days.forEach { (day, visits) ->
                     item(key = "day-$day") {

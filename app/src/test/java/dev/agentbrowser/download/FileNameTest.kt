@@ -25,4 +25,19 @@ class FileNameTest {
     @Test fun aPlusSignStaysAPlusSign() =
         assertEquals("c++.zip", downloadFileName(null, "https://ex.com/c++.zip", null))
     @Test fun theKindIsReadWithoutItsCharacterSet() = assertEquals("text/html", bareMimeType("Text/HTML; charset=utf-8"))
+
+    @Test fun bidiControlCharactersAreStripped() {
+        val name = downloadFileName("attachment; filename=\"invoice_\u202Efdp.apk\"", "https://ex.com/dl", null)
+        assertEquals("invoice_ fdp.apk", name)
+    }
+
+    @Test fun longFileNameKeepsItsExtension() {
+        val longName = "a".repeat(150) + ".pdf"
+        val result = downloadFileName("attachment; filename=\"$longName\"", "https://ex.com/dl", "application/pdf")
+        assertEquals(120, result.length)
+        assertEquals(".pdf", result.takeLast(4))
+    }
+
+    @Test fun dataUrlDoesNotBecomeTheFileName() =
+        assertEquals("download.txt", downloadFileName(null, "data:text/plain;base64,SGVsbG8=", "text/plain"))
 }

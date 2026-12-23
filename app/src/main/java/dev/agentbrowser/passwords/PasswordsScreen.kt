@@ -4,9 +4,11 @@ import dev.agentbrowser.ui.LocalStrings
 import android.app.Activity
 import android.app.KeyguardManager
 import android.content.ClipData
+import android.content.ClipDescription
 import android.content.ClipboardManager
 import android.content.Context
 import android.os.Build
+import android.os.PersistableBundle
 import android.view.WindowManager
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -42,6 +44,9 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.agentbrowser.browser.displayHost
 import dev.agentbrowser.ui.ScreenScaffold
 import kotlinx.coroutines.launch
@@ -51,6 +56,7 @@ import kotlinx.coroutines.launch
 fun PasswordsScreen(repo: LoginRepository, onBack: () -> Unit) {
     val context = LocalContext.current
     val activity = context as Activity
+    val lifecycleOwner = LocalLifecycleOwner.current
     val scope = rememberCoroutineScope()
     val keyguard = remember { context.getSystemService(Context.KEYGUARD_SERVICE) as KeyguardManager }
     var unlocked by remember { mutableStateOf(false) }
@@ -69,11 +75,24 @@ fun PasswordsScreen(repo: LoginRepository, onBack: () -> Unit) {
         onDispose { activity.window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE) }
     }
 
+    // Re-lock and clear any revealed plaintext password if the user leaves the app or locks the screen.
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_STOP && unlocked) {
+                unlocked = false
+                revealed = null
+                onBack()
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
     LaunchedEffect(Unit) {
         @Suppress("DEPRECATION")
         val intent = keyguard.createConfirmDeviceCredentialIntent(s.savedPasswords, s.confirmIdentity)
         // A device without a screen lock has nothing to confirm with.
-        if (intent == null) unlocked = true else confirm.launch(intent)
+        if (intent == null) unlocked = true else runCatching { confirm.launch(intent) }.onFailure { onBack() }
     }
 
     ScreenScaffold(title = s.savedPasswords, onBack = onBack) { snackbar ->
@@ -96,7 +115,16 @@ fun PasswordsScreen(repo: LoginRepository, onBack: () -> Unit) {
                                 scope.launch {
                                     val password = repo.reveal(login.id) ?: return@launch
                                     val clipboard = context.getSystemService(Context.CLIPBOARD_SERVICE) as ClipboardManager
-                                    clipboard.setPrimaryClip(ClipData.newPlainText("password", password))
+                                    val clip = ClipData.newPlainText("password", password).apply {
+                                        description.extras = PersistableBundle().apply {
+                                            putBoolean(
+                                                if (Build.VERSION.SDK_INT >= 33) ClipDescription.EXTRA_IS_SENSITIVE
+                                                else "android.content.extra.IS_SENSITIVE",
+                                                true,
+                                            )
+                                        }
+                                    }
+                                    clipboard.setPrimaryClip(clip)
                                     // Android 13 and later show their own "copied" notice.
                                     if (Build.VERSION.SDK_INT < 33) snackbar.showSnackbar(s.copied)
                                 }

@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.Bookmarks
@@ -55,6 +56,7 @@ fun NameDialog(
     onConfirm: (String) -> Unit,
     onDismiss: () -> Unit,
     error: String? = null,
+    onErrorClear: () -> Unit = {},
 ) {
     val s = LocalStrings.current
     var name by remember { mutableStateOf(initial) }
@@ -67,7 +69,10 @@ fun NameDialog(
                 value = name,
                 onValueChange = {
                     name = it
-                    shownError = null
+                    if (shownError != null) {
+                        shownError = null
+                        onErrorClear()
+                    }
                 },
                 label = { Text(s.folderName) },
                 singleLine = true,
@@ -103,19 +108,21 @@ fun FolderPickerDialog(
     var chosen by remember { mutableStateOf(initial) }
     var naming by remember { mutableStateOf(false) }
     var nameError by remember { mutableStateOf<String?>(null) }
+    val ordered = remember(folders) { listOf("") + folders.sortedBy { it.lowercase() } }
     AlertDialog(
         onDismissRequest = onDismiss,
         title = { Text(title) },
         text = {
             LazyColumn(Modifier.heightIn(max = 360.dp)) {
-                items(listOf("") + folders.sortedBy { it.lowercase() }, key = { "f:$it" }) { path ->
+                items(ordered, key = { "f:$it" }) { path ->
                     val picked = path == chosen
+                    val depth = path.count { it == '/' }.coerceAtMost(6)
                     Row(
                         Modifier
                             .fillMaxWidth()
                             .clip(RoundedCornerShape(12.dp))
-                            .clickable { chosen = path }
-                            .padding(start = (12 + 16 * path.count { it == '/' } + if (path.isEmpty()) 0 else 16).dp, end = 12.dp)
+                            .selectable(selected = picked, role = Role.RadioButton) { chosen = path }
+                            .padding(start = (12 + 16 * depth + if (path.isEmpty()) 0 else 16).dp, end = 12.dp)
                             .heightIn(min = 44.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
@@ -162,6 +169,7 @@ fun FolderPickerDialog(
             title = s.newFolder,
             initial = "",
             error = nameError,
+            onErrorClear = { nameError = null },
             onConfirm = { name ->
                 scope.launch {
                     val made = onCreateFolder(chosen, name)

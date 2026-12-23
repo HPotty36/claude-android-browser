@@ -112,4 +112,17 @@ class HttpClaudeClientTest {
             .send("s", userText("x"), emptyList())
         assertEquals(8_192, sentBody()["max_tokens"]!!.jsonPrimitive.int)
     }
+
+    @Test fun invalidKeyCharactersAreAuthError() {
+        assertThrows(ClaudeError.Auth::class.java) { sendOnce(client(key = "sk-test\ninjected")) }
+        assertThrows(ClaudeError.Auth::class.java) { sendOnce(client(key = "sk-한글")) }
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test fun malformedContentBlocksDoNotCrash() = runBlocking {
+        server.enqueue(ok("""{"content":["bad",{"type":"text","text":null},{"type":"tool_use","id":null,"name":"click"},{"type":"text","text":"ok"}],"stop_reason":null}"""))
+        val reply = client().send("sys", userText("go"), listOf(tool))
+        assertEquals(listOf(Block.Text("ok")), reply.content)
+        assertEquals("", reply.stopReason)
+    }
 }

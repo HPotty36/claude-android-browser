@@ -42,9 +42,54 @@
     return (text || "").replace(/\s+/g, " ").trim();
   }
 
-  function labelOf(el) {
+  const SENSITIVE_AUTOCOMPLETE = new Set([
+    "current-password", "new-password", "one-time-code",
+    "cc-number", "cc-csc", "cc-exp", "cc-exp-month", "cc-exp-year",
+  ]);
+  const SENSITIVE_NAME = /(^|[-_])(pass(word|wd|code)?|pin|cvv|cvc|otp)($|[-_])/i;
+
+  function isSensitiveInput(el) {
+    if (!el || el.tagName.toLowerCase() !== "input") return false;
+    const type = (el.getAttribute("type") || "").toLowerCase();
+    if (type === "password") return true;
+    const ac = (el.getAttribute("autocomplete") || "").toLowerCase().split(/\s+/);
+    if (ac.some((token) => SENSITIVE_AUTOCOMPLETE.has(token))) return true;
+    if (type === "text" || type === "") {
+      const idAndName = `${el.getAttribute("name") || ""} ${el.getAttribute("id") || ""}`;
+      if (SENSITIVE_NAME.test(idAndName)) return true;
+    }
+    return false;
+  }
+
+  function hasSensitiveFieldInRoot(root) {
+    if (!root || !root.querySelectorAll) return false;
+    for (const input of root.querySelectorAll("input")) {
+      if ((input.getAttribute("type") || "").toLowerCase() === "password") return true;
+      if (visible(input) && isSensitiveInput(input)) return true;
+    }
+    for (const el of root.querySelectorAll("*")) {
+      if (el.shadowRoot && hasSensitiveFieldInRoot(el.shadowRoot)) return true;
+      if (el.tagName && el.tagName.toLowerCase() === "iframe") {
+        try {
+          if (el.contentDocument && hasSensitiveFieldInRoot(el.contentDocument)) return true;
+        } catch (e) {
+          // Cross-origin iframes cannot be inspected from the top document.
+        }
+      }
+    }
+    return false;
+  }
+
+  function visibleTextOf(el) {
     const kind = kindOf(el);
-    const candidates = [
+    if (kind === "textbox" || kind === "password" || kind === "select") return "";
+    if (kind === "button" && el.tagName.toLowerCase() === "input") return clean(el.value);
+    return clean(el.innerText);
+  }
+
+  function labelCandidates(el) {
+    const kind = kindOf(el);
+    return [
       el.getAttribute("aria-label"),
       el.labels && el.labels[0] ? el.labels[0].innerText : "",
       el.getAttribute("placeholder"),
@@ -55,21 +100,46 @@
       el.querySelector && el.querySelector("img[alt]") ? el.querySelector("img[alt]").getAttribute("alt") : "",
       el.getAttribute("name"),
     ];
-    for (const candidate of candidates) {
+  }
+
+  function labelOf(el) {
+    for (const candidate of labelCandidates(el)) {
       const text = clean(candidate);
       if (text) return text.slice(0, 80).replace(/"/g, "'");
     }
     return "";
   }
 
+  function riskTextOf(el) {
+    const seen = new Set();
+    const parts = [];
+    for (const candidate of labelCandidates(el)) {
+      const text = clean(candidate);
+      if (!text) continue;
+      const key = text.toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      parts.push(text);
+    }
+    return parts.join(" ").slice(0, 500);
+  }
+
   function describe(ref, el) {
     const kind = kindOf(el);
     let line = `[${ref}] ${kind} "${labelOf(el)}"`;
-    if (kind === "password") line += ' value=""'; // never expose a password
+    if (kind === "password" || isSensitiveInput(el)) line += ' value=""'; // never expose passwords or payment codes
     else if (kind === "textbox") line += ` value="${clean(el.value).slice(0, 100).replace(/"/g, "'")}"`;
     else if (kind === "checkbox") line += ` checked=${el.checked === true || el.getAttribute("aria-checked") === "true"}`;
-    else if (kind === "select" && el.selectedOptions && el.selectedOptions[0]) {
-      line += ` value="${clean(el.selectedOptions[0].text).slice(0, 100).replace(/"/g, "'")}"`;
+    else if (kind === "select") {
+      const selected = el.selectedOptions && el.selectedOptions[0]
+        ? clean(el.selectedOptions[0].text).slice(0, 100).replace(/"/g, "'")
+        : "";
+      const opts = Array.from(el.options || [])
+        .slice(0, 20)
+        .map((o) => clean(o.text || o.value).slice(0, 40).replace(/"/g, "'"))
+        .filter(Boolean);
+      line += ` value="${selected}"`;
+      if (opts.length) line += ` options=[${opts.map((o) => `"${o}"`).join(", ")}]`;
     }
     return line;
   }
@@ -83,11 +153,12 @@
       if (!visible(el)) continue;
       ref += 1;
       refs.set(ref, el);
-      if (kindOf(el) === "password") hasPasswordField = true;
+      if (kindOf(el) === "password" || isSensitiveInput(el)) hasPasswordField = true;
       lines.push(describe(ref, el));
     }
+    if (!hasPasswordField) hasPasswordField = hasSensitiveFieldInRoot(document);
     const body = document.body ? document.body.innerText : "";
-    const bodyText = body.replace(/[ \t ]+/g, " ").replace(/\n\s*\n\s*\n+/g, "\n\n").trim();
+    const bodyText = body.replace(/[ \t\u00a0]+/g, " ").replace(/\n\s*\n\s*\n+/g, "\n\n").trim();
     let text = lines.join("\n") + "\n--- page text ---\n" + bodyText;
     if (text.length > MAX_CHARS) text = text.slice(0, MAX_CHARS) + TRUNCATED;
     return { url: location.href, title: document.title, text, hasPasswordField };
@@ -104,7 +175,17 @@
 
   function info(args) {
     const el = find(args.ref);
-    return el ? { label: labelOf(el), kind: kindOf(el) } : missing(args.ref);
+    if (!el) return missing(args.ref);
+    return {
+      label: labelOf(el),
+      kind: kindOf(el),
+      riskText: riskTextOf(el),
+      visibleText: visibleTextOf(el).slice(0, 80).replace(/"/g, "'"),
+    };
+  }
+
+  function hasPassword() {
+    return { hasPasswordField: hasSensitiveFieldInRoot(document) };
   }
 
   function click(args) {
@@ -123,7 +204,17 @@
     if (kind !== "textbox" && kind !== "select") return { error: `Element [${args.ref}] is not an input.` };
     el.scrollIntoView({ block: "center" });
     el.focus();
-    el.value = args.text; // the content script sees the native setter, so page frameworks notice the events below
+    if (kind === "select") {
+      const wanted = clean(args.text);
+      const wantedLower = wanted.toLowerCase();
+      const match = Array.from(el.options || []).find(
+        (o) => o.value === args.text || clean(o.text) === wanted || clean(o.text).toLowerCase() === wantedLower,
+      );
+      if (!match) return { error: `Option "${wanted}" was not found in select [${args.ref}].` };
+      el.value = match.value;
+    } else {
+      el.value = args.text; // the content script sees the native setter, so page frameworks notice the events below
+    }
     el.dispatchEvent(new InputEvent("input", { bubbles: true }));
     el.dispatchEvent(new Event("change", { bubbles: true }));
     if (args.submit) {
@@ -292,8 +383,8 @@
     watchTimer = null;
     forgetRemoved();
     const left = walk(() => true);
-    watcher.takeRecords();
-    if (left > 0) port.postMessage({ event: "untranslated" });
+    if (watcher) watcher.takeRecords();
+    if (left > 0) send({ event: "untranslated" });
   }
 
   function lookSoon() {
@@ -353,7 +444,7 @@
     return {
       lang: (document.documentElement && document.documentElement.getAttribute("lang")) || "",
       sample: (document.body ? document.body.innerText : "").slice(0, 2000),
-      hasPasswordField: !!document.querySelector("input[type=password]"),
+      hasPasswordField: hasSensitiveFieldInRoot(document),
     };
   }
 
@@ -376,12 +467,22 @@
     return { items };
   }
 
+  const MAX_MEMORY = 5000;
+  function rememberTranslation(key, value) {
+    if (memory.has(key)) memory.delete(key);
+    memory.set(key, value);
+    while (memory.size > MAX_MEMORY) {
+      const oldest = memory.keys().next().value;
+      memory.delete(oldest);
+    }
+  }
+
   function apply(args) {
     for (const item of args.items || []) {
       const piece = pieces.get(item.id);
       if (!piece || typeof item.text !== "string") continue;
       pieces.delete(item.id);
-      memory.set(piece.original.trim(), item.text);
+      rememberTranslation(piece.original.trim(), item.text);
       // Text the page drew again while this was out is in memory now; the next look puts it back.
       if (piece.node.isConnected && piece.node.nodeValue === piece.original) putBack(piece.node, piece.original, item.text);
     }
@@ -400,17 +501,39 @@
     return { ok: "" };
   }
 
-  const commands = { snapshot, info, click, type, scroll, highlight, language, collect, apply, restore, quiet };
+  const commands = { snapshot, info, hasPassword, click, type, scroll, highlight, language, collect, apply, restore, quiet };
 
-  const port = browser.runtime.connectNative("browser");
-  port.onMessage.addListener(async (message) => {
-    let result;
+  let port = null;
+  function send(payload) {
+    if (!port) return;
     try {
-      const command = commands[message.cmd];
-      result = command ? await command(message.args || {}) : { error: `Unknown command: ${message.cmd}` };
+      port.postMessage(payload);
     } catch (e) {
-      result = { error: `The page raised an error: ${e}` };
+      port = null;
     }
-    port.postMessage({ id: message.id, result });
+  }
+
+  function connect() {
+    if (port) return;
+    const next = browser.runtime.connectNative("browser");
+    port = next;
+    next.onDisconnect.addListener(() => {
+      if (port === next) port = null;
+    });
+    next.onMessage.addListener(async (message) => {
+      let result;
+      try {
+        const command = commands[message.cmd];
+        result = command ? await command(message.args || {}) : { error: `Unknown command: ${message.cmd}` };
+      } catch (e) {
+        result = { error: `The page raised an error: ${e}` };
+      }
+      if (port === next) send({ id: message.id, result });
+    });
+  }
+
+  connect();
+  window.addEventListener("pageshow", (e) => {
+    if (e.persisted) connect();
   });
 })();

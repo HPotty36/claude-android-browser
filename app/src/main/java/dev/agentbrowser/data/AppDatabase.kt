@@ -10,6 +10,11 @@ import dev.agentbrowser.bookmarks.ancestorsOf
 class AppDatabase(context: Context, name: String? = "agentbrowser.db") :
     SQLiteOpenHelper(context.applicationContext, name, null, VERSION) {
 
+    override fun onConfigure(db: SQLiteDatabase) {
+        super.onConfigure(db)
+        if (databaseName != null) db.enableWriteAheadLogging()
+    }
+
     override fun onCreate(db: SQLiteDatabase) {
         db.execSQL(
             """CREATE TABLE bookmarks (

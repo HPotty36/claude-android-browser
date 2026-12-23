@@ -7,6 +7,8 @@ import dev.agentbrowser.settings.SecretStore
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.net.URI
 
@@ -15,6 +17,7 @@ data class Login(val id: Long, val origin: String, val username: String)
 
 /** Saved logins. Passwords are encrypted with [secrets] before they reach the database. */
 class LoginRepository(private val db: AppDatabase, private val secrets: SecretStore) {
+    private val writeMutex = Mutex()
     private val _all = MutableStateFlow(load())
     val all: StateFlow<List<Login>> = _all
 
@@ -35,28 +38,45 @@ class LoginRepository(private val db: AppDatabase, private val secrets: SecretSt
         }
 
     /** True when a new row was added, false when an existing origin+username was updated. */
-    private fun upsert(login: ParsedLogin): Boolean {
-        val database = db.writableDatabase
+    private fun upsert(database: android.database.sqlite.SQLiteDatabase, login: ParsedLogin): Boolean {
         val values = ContentValues().apply { put("password_enc", secrets.encrypt(login.password)) }
         val updated = database.update("logins", values, "origin = ? AND username = ?", arrayOf(login.origin, login.username))
         if (updated > 0) return false
         values.put("origin", login.origin)
         values.put("username", login.username)
-        database.insert("logins", null, values)
+        database.insertWithOnConflict("logins", null, values, android.database.sqlite.SQLiteDatabase.CONFLICT_REPLACE)
         return true
     }
 
     /** New logins are added; an existing origin+username gets the imported password and counts as skipped. */
-    suspend fun import(items: List<ParsedLogin>): ImportResult = withContext(Dispatchers.IO) {
-        var added = 0
-        for (item in items) if (upsert(item)) added++
-        _all.value = load()
-        ImportResult(added, items.size - added)
+    suspend fun import(items: List<ParsedLogin>): ImportResult = writeMutex.withLock {
+        withContext(Dispatchers.IO) {
+            val database = db.writableDatabase
+            var added = 0
+            database.beginTransaction()
+            try {
+                for (item in items) if (upsert(database, item)) added++
+                database.setTransactionSuccessful()
+            } finally {
+                database.endTransaction()
+                _all.value = load()
+            }
+            ImportResult(added, items.size - added)
+        }
     }
 
-    suspend fun save(login: ParsedLogin) = withContext(Dispatchers.IO) {
-        upsert(login)
-        _all.value = load()
+    suspend fun save(login: ParsedLogin) = writeMutex.withLock {
+        withContext(Dispatchers.IO) {
+            val database = db.writableDatabase
+            database.beginTransaction()
+            try {
+                upsert(database, login)
+                database.setTransactionSuccessful()
+            } finally {
+                database.endTransaction()
+                _all.value = load()
+            }
+        }
     }
 
     suspend fun forOrigin(origin: String): List<ParsedLogin> = withContext(Dispatchers.IO) {
@@ -72,9 +92,11 @@ class LoginRepository(private val db: AppDatabase, private val secrets: SecretSt
         }
     }
 
-    suspend fun delete(id: Long) = withContext(Dispatchers.IO) {
-        db.writableDatabase.delete("logins", "id = ?", arrayOf(id.toString()))
-        _all.value = load()
+    suspend fun delete(id: Long) = writeMutex.withLock {
+        withContext(Dispatchers.IO) {
+            db.writableDatabase.delete("logins", "id = ?", arrayOf(id.toString()))
+            _all.value = load()
+        }
     }
 
     /** The password of one saved login, or null when it no longer exists. */

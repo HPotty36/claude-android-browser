@@ -2,4 +2,5 @@
 <!-- Photos and videos taken for a page's file field; the camera app writes them here. -->
 <paths>
     <cache-path name="captures" path="captures/" />
+    <external-files-path name="downloads" path="download/" />
 </paths>

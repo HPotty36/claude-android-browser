@@ -24,6 +24,13 @@ fun wantsDesktopSite(choice: DesktopSite, smallestWidthDp: Int): Boolean = when 
 
 private val WEB_URL = Regex("^(https?)://([^/?#@]+)(.*)$", RegexOption.IGNORE_CASE)
 private val MOBILE_LABELS = setOf("m", "mobile")
+private val MULTI_LABEL_SUFFIXES = setOf(
+    "co.uk", "org.uk", "ac.uk", "gov.uk", "me.uk",
+    "co.kr", "or.kr", "ne.kr", "go.kr", "ac.kr", "re.kr", "pe.kr",
+    "co.jp", "ne.jp", "or.jp", "go.jp", "ac.jp",
+    "com.au", "net.au", "org.au", "com.br", "com.cn", "com.tw", "com.hk", "com.sg",
+    "co.nz", "co.in", "co.za", "co.id", "com.mx", "com.tr",
+)
 
 /**
  * The desktop address of a mobile one, or null when the address is not a mobile one: m.naver.com to naver.com,
@@ -38,10 +45,13 @@ fun desktopUrl(url: String): String? {
     val labels = host.split('.')
     val mobile = when {
         labels[0] in MOBILE_LABELS -> 0
-        labels.size > 1 && labels[1] == "m" -> 1
+        // Require at least 4 labels (e.g. en.m.wikipedia.org) so sub.m.com never becomes unrelated sub.com.
+        labels.size >= 4 && labels[1] == "m" -> 1
         else -> return null
     }
     val desktop = labels.filterIndexed { index, _ -> index != mobile }
     if (desktop.size < 2) return null
-    return "${scheme.lowercase()}://${desktop.joinToString(".")}$port$rest"
+    val desktopHost = desktop.joinToString(".")
+    if (desktop.size == 2 && desktopHost in MULTI_LABEL_SUFFIXES) return null
+    return "${scheme.lowercase()}://$desktopHost$port$rest"
 }

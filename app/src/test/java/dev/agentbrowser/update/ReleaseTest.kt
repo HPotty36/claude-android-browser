@@ -23,4 +23,10 @@ class ReleaseTest {
         assertNull(parseRelease("<html>"))
         assertNull(parseRelease("""{"message":"rate limited"}"""))
     }
+
+    @Test fun invalidSizeOrSchemeMeansNoRelease() {
+        assertNull(parseRelease("""{"tag_name":"v0.5.0","assets":[{"name":"a.apk","browser_download_url":"https://x/a.apk","size":0}]}"""))
+        assertNull(parseRelease("""{"tag_name":"v0.5.0","assets":[{"name":"a.apk","browser_download_url":"https://x/a.apk","size":-10}]}"""))
+        assertNull(parseRelease("""{"tag_name":"v0.5.0","assets":[{"name":"a.apk","browser_download_url":"file:///tmp/a.apk","size":10}]}"""))
+    }
 }

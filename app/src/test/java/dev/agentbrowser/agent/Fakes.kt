@@ -26,21 +26,28 @@ internal class FakeClaudeClient(vararg steps: () -> ClaudeReply) : ClaudeClient 
 
 internal class FakePageDriver : PageDriver {
     val labels = mutableMapOf<Int, String>()
+    val riskTexts = mutableMapOf<Int, String>()
+    val visibleTexts = mutableMapOf<Int, String>()
     val kinds = mutableMapOf<Int, String>()
+    var pageUrl: String? = "https://ex.com/"
     var clickResult: ActionResult = ActionResult.Ok("클릭했습니다.")
     var clickGate: CompletableDeferred<Unit>? = null
     val clickStarted = CompletableDeferred<Unit>()
     val clicks = mutableListOf<Int>()
     val typed = mutableListOf<String>()
+    val navigated = mutableListOf<String>()
     val highlights = mutableListOf<Int?>()
     var snapshots = 0
 
     override suspend fun snapshot(): PageSnapshot {
         snapshots++
-        return PageSnapshot("https://ex.com/", "Ex", "[1] button \"검색\"", false)
+        return PageSnapshot(pageUrl ?: "https://ex.com/", "Ex", "[1] button \"검색\"", false)
     }
     override suspend fun elementLabel(ref: Int) = labels[ref]
+    override suspend fun elementRiskText(ref: Int) = riskTexts[ref] ?: labels[ref]
+    override suspend fun elementVisibleText(ref: Int) = visibleTexts[ref]
     override suspend fun elementKind(ref: Int) = kinds[ref]
+    override suspend fun currentUrl() = pageUrl
     override suspend fun click(ref: Int): ActionResult {
         clicks += ref
         clickStarted.complete(Unit)
@@ -52,7 +59,10 @@ internal class FakePageDriver : PageDriver {
         return ActionResult.Ok("입력했습니다.")
     }
     override suspend fun scroll(direction: String): ActionResult = ActionResult.Ok("스크롤했습니다.")
-    override suspend fun navigate(target: String): ActionResult = ActionResult.Ok("이동했습니다.")
+    override suspend fun navigate(target: String): ActionResult {
+        navigated += target
+        return ActionResult.Ok("이동했습니다.")
+    }
     override suspend fun screenshot(): ByteArray? = null
     override suspend fun highlight(ref: Int?) { highlights += ref }
 }

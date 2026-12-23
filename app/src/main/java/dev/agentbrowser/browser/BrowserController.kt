@@ -75,6 +75,7 @@ class Tab internal constructor(
     internal val _canGoBack = MutableStateFlow(false)
     internal val _canGoForward = MutableStateFlow(false)
     internal val _fullScreen = MutableStateFlow(false)
+    internal val _isSecure = MutableStateFlow(false)
     internal val _pages = MutableStateFlow(0)
     val url: StateFlow<String> = _url
     val title: StateFlow<String> = _title
@@ -84,6 +85,8 @@ class Tab internal constructor(
     val canGoForward: StateFlow<Boolean> = _canGoForward
     /** Whether the page has something (a video, a game) filling the screen. */
     val fullScreen: StateFlow<Boolean> = _fullScreen
+    /** Whether the current document's connection is verified secure by GeckoView. */
+    val isSecure: StateFlow<Boolean> = _isSecure
     /** Goes up with every page loaded. A page that only changes its address, as some do while scrolled, does not count. */
     val pages: StateFlow<Int> = _pages
 
@@ -104,7 +107,7 @@ class Tab internal constructor(
 
     /** What the page is asking the user, if anything. */
     val dialogs = DialogWatch()
-    internal val driver = GeckoPageDriver(session, capture, dialogs)
+    internal val driver = GeckoPageDriver(session, capture, dialogs) { _url.value }
     /** A load asked for before the agent extension was ready. */
     internal var pendingUrl: String? = null
 
@@ -243,6 +246,7 @@ class BrowserController(
     val canGoForward: StateFlow<Boolean> =
         current.flatMapLatest { it.canGoForward }.stateIn(scope, SharingStarted.Eagerly, false)
     val fullScreen: StateFlow<Boolean> = current.flatMapLatest { it.fullScreen }.stateIn(scope, SharingStarted.Eagerly, false)
+    val isSecure: StateFlow<Boolean> = current.flatMapLatest { it.isSecure }.stateIn(scope, SharingStarted.Eagerly, false)
 
     val translation: StateFlow<TranslationState> =
         current.flatMapLatest { it.translation }.stateIn(scope, SharingStarted.Eagerly, TranslationState.Off)
@@ -272,8 +276,8 @@ class BrowserController(
             )
     }
 
-    /** Called with whatever X sent a page that mentions a video, and the address of that page; see assets/xmedia. */
-    var onXAnswer: ((body: String, page: String) -> Unit)? = null
+    /** Called with whatever X sent a page that mentions a video, the address of that page, and whether it came from a private tab; see assets/xmedia. */
+    var onXAnswer: ((body: String, page: String, private: Boolean) -> Unit)? = null
 
     /** Called with a file a page offers instead of showing; whoever takes it closes its body. */
     var onDownload: ((WebResponse) -> Unit)? = null
@@ -282,7 +286,9 @@ class BrowserController(
         override fun onMessage(nativeApp: String, message: Any, sender: WebExtension.MessageSender): GeckoResult<Any>? {
             val said = message as? JSONObject ?: return null
             if (said.optBoolean("ready")) settle(XMEDIA)
-            said.optString("body").takeIf { it.isNotEmpty() }?.let { onXAnswer?.invoke(it, said.optString("page")) }
+            said.optString("body").takeIf { it.isNotEmpty() }?.let {
+                onXAnswer?.invoke(it, said.optString("page"), said.optBoolean("private"))
+            }
             return null
         }
     }
@@ -290,7 +296,10 @@ class BrowserController(
     init {
         runtime.webExtensionController
             .ensureBuiltIn("resource://android/assets/xmedia/", "xmedia@agentbrowser")
-            .then { installed -> allowInPrivateTabs(installed) }
+            .then { installed ->
+                installed?.setMessageDelegate(xAnswers, "xmedia")
+                allowInPrivateTabs(installed)
+            }
             .accept(
                 { installed ->
                     installed?.setMessageDelegate(xAnswers, "xmedia")
@@ -461,11 +470,19 @@ class BrowserController(
             // A new document, a reload too, arrives in its own language.
             override fun onPageStart(session: GeckoSession, url: String) {
                 tab._pages.value++
+                tab._isSecure.value = false
                 tab.forgetTranslation()
             }
 
             override fun onProgressChange(session: GeckoSession, progress: Int) {
                 tab._progress.value = progress
+            }
+
+            override fun onSecurityChange(
+                session: GeckoSession,
+                securityInfo: GeckoSession.ProgressDelegate.SecurityInformation,
+            ) {
+                tab._isSecure.value = securityInfo.isSecure
             }
 
             override fun onPageStop(session: GeckoSession, success: Boolean) {
@@ -570,7 +587,11 @@ class BrowserController(
      */
     fun clearBrowsingData(done: () -> Unit = {}) {
         _tabs.value.forEach { it.session.purgeHistory() }
-        val flags = StorageController.ClearFlags.SITE_DATA or StorageController.ClearFlags.ALL_CACHES
+        val flags = StorageController.ClearFlags.SITE_DATA or
+            StorageController.ClearFlags.ALL_CACHES or
+            StorageController.ClearFlags.SITE_SETTINGS or
+            StorageController.ClearFlags.PERMISSIONS or
+            StorageController.ClearFlags.AUTH_SESSIONS
         runtime.storageController.clearData(flags).accept(
             { done() },
             { error ->
@@ -594,6 +615,7 @@ class BrowserController(
         val next = currentAfterClose(_tabs.value.map { it.id }, _current.value.id, id, closing.openerId)
         _tabs.value = _tabs.value - closing
         if (next == null) newTab() else select(next)
+        if (searched === closing.session) searched = null
         closing.forgetTranslation()
         closing.session.close()
     }

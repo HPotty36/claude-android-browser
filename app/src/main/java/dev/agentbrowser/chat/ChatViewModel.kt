@@ -5,7 +5,9 @@ import dev.agentbrowser.agent.AgentLoop
 import dev.agentbrowser.ui.En
 import dev.agentbrowser.ui.Strings
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.cancelAndJoin
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
@@ -34,7 +36,7 @@ class ChatViewModel(
     private var job: Job? = null
 
     init {
-        scope.launch { loop.events.collect(::onEvent) }
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { loop.events.collect(::onEvent) }
     }
 
     private fun add(item: ChatItem) {
@@ -42,6 +44,7 @@ class ChatViewModel(
     }
 
     private fun onEvent(event: AgentEvent) {
+        if (!_running.value) return
         when (event) {
             is AgentEvent.AssistantText -> add(ChatItem.Assistant(event.text))
             is AgentEvent.Action -> add(ChatItem.Action(event.description))
@@ -54,23 +57,32 @@ class ChatViewModel(
 
     fun send(text: String) {
         if (_running.value || text.isBlank()) return
-        add(ChatItem.User(text.trim()))
+        val trimmed = text.trim()
+        add(ChatItem.User(trimmed))
         _running.value = true
-        job = scope.launch {
+        val previous = job
+        lateinit var current: Job
+        current = scope.launch(start = CoroutineStart.LAZY) {
             try {
-                loop.run(text.trim())
+                if (previous != null && previous.isActive) previous.cancelAndJoin()
+                loop.run(trimmed)
             } finally {
-                _running.value = false
-                _pendingConfirm.value = null
+                if (job === current) {
+                    _running.value = false
+                    _pendingConfirm.value = null
+                    job = null
+                }
             }
         }
+        job = current
+        current.start()
     }
 
     fun stop() {
         if (!_running.value) return
-        job?.cancel()
         _running.value = false
         _pendingConfirm.value = null
+        job?.cancel()
         add(ChatItem.Notice(strings().stopped))
     }
 
@@ -80,11 +92,9 @@ class ChatViewModel(
     }
 
     fun newChat() {
-        if (_running.value) {
-            job?.cancel()
-            _running.value = false
-            _pendingConfirm.value = null
-        }
+        _running.value = false
+        _pendingConfirm.value = null
+        job?.cancel()
         loop.reset()
         _items.value = emptyList()
     }

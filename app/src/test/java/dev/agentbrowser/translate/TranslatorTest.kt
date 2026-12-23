@@ -1,6 +1,8 @@
 package dev.agentbrowser.translate
 
 import dev.agentbrowser.agent.ClaudeError
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.async
 import kotlinx.coroutines.runBlocking
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
@@ -316,5 +318,66 @@ class TranslatorTest {
         val failure = runCatching { model.withFallback<String> { throw ClaudeError.Api(500, "overloaded") } }
         assertTrue(failure.isFailure)
         assertEquals("haiku-x", model.current())
+    }
+
+    @Test fun parallelChunksAllRetryWhenModelIsRetired() = runBlocking {
+        val model = TranslationModel("haiku-x") { "sonnet-y" }
+        val gate = CompletableDeferred<Unit>()
+        var primaryHits = 0
+        val first = async {
+            model.withFallback {
+                if (model.current() == "haiku-x") {
+                    if (++primaryHits == 2) gate.complete(Unit)
+                    gate.await()
+                    throw ClaudeError.Api(404, "retired")
+                }
+                "ok-1"
+            }
+        }
+        val second = async {
+            model.withFallback {
+                if (model.current() == "haiku-x") {
+                    if (++primaryHits == 2) gate.complete(Unit)
+                    gate.await()
+                    throw ClaudeError.Api(404, "retired")
+                }
+                "ok-2"
+            }
+        }
+        assertEquals(listOf("ok-1", "ok-2"), listOf(first.await(), second.await()))
+    }
+
+    @Test fun splitDepthAndBudgetCapHostileUnreadablePages() = runBlocking {
+        val page = FakePage(items("a", "b", "c", "d", "e", "f", "g", "h"))
+        val depthLimited = PickyClient(reads = { false }, error = { UnreadableTranslation() })
+        Translator(depthLimited, parallel = 1, maxSplitDepth = 2).translate(page, TranslateTarget.KOREAN)
+        // Depth 0 (8) -> Depth 1 (4, 4) -> Depth 2 (2, 2, 2, 2) = 7 requests max instead of 15.
+        assertEquals(7, depthLimited.calls.size)
+
+        val budgetLimited = PickyClient(reads = { false }, error = { UnreadableTranslation() })
+        Translator(budgetLimited, parallel = 1, maxSplitDepth = 4, maxRequests = 3).translate(page, TranslateTarget.KOREAN)
+        assertEquals(3, budgetLimited.calls.size)
+    }
+
+    @Test fun splitPiecesRejectsNonWhitespacePrefixBeforeFirstMarker() {
+        assertNull(splitPieces("prefix ⟦1⟧one⟦2⟧two", 2))
+        assertEquals(listOf("one", "two"), splitPieces("  ⟦1⟧one⟦2⟧two", 2))
+    }
+
+    @Test fun authErrorAbortsRemainingChunksImmediately() = runBlocking {
+        val page = FakePage(items("aaaa", "bbbb", "cccc", "dddd"))
+        val client = PickyClient(reads = { false }, error = { ClaudeError.Auth() })
+        val result = Translator(client, maxChunkChars = 4, firstChunkChars = 4, parallel = 1, retryDelaysMs = emptyList())
+            .translate(page, TranslateTarget.KOREAN)
+        assertEquals(1, client.calls.size)
+        assertEquals(TranslationResult(translated = 0, total = 4), result)
+    }
+
+    @Test fun consecutiveNetworkFailuresTripCircuitBreaker() = runBlocking {
+        val page = FakePage(items("aaaa", "bbbb", "cccc", "dddd", "eeee"))
+        val client = PickyClient(reads = { false }, error = { ClaudeError.Network() })
+        Translator(client, maxChunkChars = 4, firstChunkChars = 4, parallel = 1, retryDelaysMs = emptyList())
+            .translate(page, TranslateTarget.KOREAN)
+        assertEquals(3, client.calls.size)
     }
 }

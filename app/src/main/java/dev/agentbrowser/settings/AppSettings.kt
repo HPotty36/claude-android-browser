@@ -33,6 +33,7 @@ val KNOWN_MODELS = listOf(
 class AppSettings(context: Context, private val secrets: SecretStore, prefsName: String = "settings") {
     private val prefs = context.applicationContext.getSharedPreferences(prefsName, Context.MODE_PRIVATE)
 
+    @Volatile
     private var apiKey: String? = prefs.getString("api_key_enc", null)?.let { runCatching { secrets.decrypt(it) }.getOrNull() }
     private val _apiKeyHint = MutableStateFlow(hint())
     private val _model = MutableStateFlow(prefs.getString("model", null) ?: DEFAULT_MODEL)
@@ -133,10 +134,16 @@ class AppSettings(context: Context, private val secrets: SecretStore, prefsName:
     private fun hint() = apiKey?.takeLast(4)
 
     fun setApiKey(key: String?) {
-        apiKey = key?.trim()?.takeIf { it.isNotEmpty() }
-        prefs.edit().apply {
-            if (apiKey == null) remove("api_key_enc") else putString("api_key_enc", secrets.encrypt(apiKey!!))
-        }.apply()
+        val cleaned = key?.trim()?.takeIf { it.isNotEmpty() }
+        if (cleaned == null) {
+            apiKey = null
+            prefs.edit().remove("api_key_enc").apply()
+            _apiKeyHint.value = null
+            return
+        }
+        val encrypted = runCatching { secrets.encrypt(cleaned) }.getOrNull() ?: return
+        apiKey = cleaned
+        prefs.edit().putString("api_key_enc", encrypted).apply()
         _apiKeyHint.value = hint()
     }
 
