@@ -59,12 +59,21 @@ class UploadFiles(context: Context) {
      */
     fun copyFor(session: GeckoSession, uri: Uri): Uri? {
         if (!isOutsideFile(uri.scheme, uri.authority, context.packageName)) return null
-        val name = listOf(displayName(uri), uri.lastPathSegment).firstNotNullOfOrNull { it?.substringAfterLast('/')?.takeIf(String::isNotBlank) } ?: "file"
+        val name = listOf(displayName(uri), uri.lastPathSegment)
+            .firstNotNullOfOrNull { candidate ->
+                candidate?.substringAfterLast('/')?.substringAfterLast('\\')
+                    ?.trim()
+                    ?.takeIf { it.isNotEmpty() && it != "." && it != ".." }
+            } ?: "file"
         // Two files of one name may be picked together, so each has a folder to itself.
-        val file = File(File(folder(picked, session), UUID.randomUUID().toString()).apply { mkdirs() }, name)
+        val dir = File(folder(picked, session), UUID.randomUUID().toString()).apply { mkdirs() }
+        val file = File(dir, name)
         return runCatching {
+            check(file.canonicalFile.parentFile == dir.canonicalFile) { "unexpected upload path" }
             context.contentResolver.openInputStream(uri)!!.use { input -> file.outputStream().use { input.copyTo(it) } }
             Uri.fromFile(file)
+        }.onFailure {
+            dir.deleteRecursively()
         }.getOrNull()
     }
 

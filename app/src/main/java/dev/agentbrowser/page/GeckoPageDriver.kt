@@ -39,6 +39,8 @@ class GeckoPageDriver(
     private val capture: suspend () -> Bitmap?,
     /** The questions the page has on screen for the user; it cannot answer while one is open. */
     private val dialogs: DialogWatch = DialogWatch(),
+    /** Current URL of the tab this driver belongs to, when known. */
+    private val pageUrl: () -> String = { "" },
 ) : PageDriver, TranslatablePage, WebExtension.MessageDelegate, WebExtension.PortDelegate {
 
     private class Pending(val port: WebExtension.Port, val reply: CompletableDeferred<JSONObject?>)
@@ -49,8 +51,15 @@ class GeckoPageDriver(
 
     // Delegate callbacks arrive on the main thread, the same thread every command runs on.
     override fun onConnect(port: WebExtension.Port) {
+        val previous = this.port.value
         port.setDelegate(this)
         this.port.value = port
+        if (previous != null && previous !== port) {
+            pending.entries.filter { it.value.port === previous }.forEach {
+                pending.remove(it.key)
+                it.value.reply.complete(null)
+            }
+        }
     }
 
     override fun onDisconnect(port: WebExtension.Port) {
@@ -67,7 +76,11 @@ class GeckoPageDriver(
             if (this.port.value === port) untranslated.tryEmit(Unit)
             return
         }
-        pending.remove(json.optInt("id"))?.reply?.complete(json.optJSONObject("result") ?: JSONObject())
+        val id = json.optInt("id")
+        val entry = pending[id] ?: return
+        if (entry.port !== port) return
+        pending.remove(id)
+        entry.reply.complete(json.optJSONObject("result") ?: JSONObject())
     }
 
     // The page says so at most once per pause in its changes; one waiting is enough to act on.
@@ -130,7 +143,10 @@ class GeckoPageDriver(
         (call("info", JSONObject().put("ref", ref)) as? Reply.Result)?.json?.takeIf { !it.has("error") }
 
     override suspend fun elementLabel(ref: Int): String? = info(ref)?.optString("label")
+    override suspend fun elementRiskText(ref: Int): String? = info(ref)?.optString("riskText")?.takeIf { it.isNotEmpty() }
+    override suspend fun elementVisibleText(ref: Int): String? = info(ref)?.optString("visibleText")?.takeIf { it.isNotEmpty() }
     override suspend fun elementKind(ref: Int): String? = info(ref)?.optString("kind")
+    override suspend fun currentUrl(): String? = pageUrl().takeIf { it.isNotBlank() }
 
     /** Runs [action] and adds to its result what the page asked the user meanwhile; Claude cannot see that itself. */
     private suspend fun noting(action: suspend () -> ActionResult): ActionResult {
@@ -166,7 +182,10 @@ class GeckoPageDriver(
     }
 
     override suspend fun screenshot(): ByteArray? {
-        if (snapshot().hasPasswordField) return null
+        // Fail closed: if the page cannot confirm it has no password/payment fields, refuse to capture.
+        // Uses a read-only check so element refs from an earlier read_page stay intact.
+        val reply = call("hasPassword")
+        if (reply !is Reply.Result || reply.json.optBoolean("hasPasswordField", true)) return null
         val bitmap = withContext(Dispatchers.Main) { capture() } ?: return null
         return withContext(Dispatchers.Default) { toJpeg(bitmap) }
     }
@@ -213,7 +232,12 @@ class GeckoPageDriver(
         val longSide = maxOf(bitmap.width, bitmap.height)
         val scaled = if (longSide <= SCREENSHOT_MAX_SIDE) bitmap else {
             val ratio = SCREENSHOT_MAX_SIDE.toFloat() / longSide
-            Bitmap.createScaledBitmap(bitmap, (bitmap.width * ratio).toInt(), (bitmap.height * ratio).toInt(), true)
+            Bitmap.createScaledBitmap(
+                bitmap,
+                (bitmap.width * ratio).toInt().coerceAtLeast(1),
+                (bitmap.height * ratio).toInt().coerceAtLeast(1),
+                true,
+            )
         }
         return ByteArrayOutputStream().also { scaled.compress(Bitmap.CompressFormat.JPEG, 70, it) }.toByteArray()
     }

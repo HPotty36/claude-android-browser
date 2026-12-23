@@ -98,9 +98,11 @@ import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.exclude
 import androidx.compose.foundation.layout.ime
 import androidx.compose.foundation.layout.navigationBars
+import android.graphics.Bitmap
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.VerticalDivider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.movableContentOf
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.platform.LocalContext
@@ -319,7 +321,8 @@ fun BrowserScreen(
                     if (chatOpen) chatFocus.trySend(Unit) else pageView?.requestFocus()
                 }
                 KeyShortcut.Find -> if (finding == null) {
-                    if (!onStartPage) finding = TextFieldValue("")
+                    val currentUrl = controller.url.value
+                    if (currentUrl.isNotEmpty() && currentUrl != HOME_URL) finding = TextFieldValue("")
                 } else {
                     findNext.trySend(false)
                 }
@@ -329,7 +332,8 @@ fun BrowserScreen(
 
     val openSettings by rememberUpdatedState(onSettings)
     // One panel that moves between the bottom and the side, so what is typed in it survives the move.
-    val panel = remember {
+    // Keyed on [chat] so normal and private tabs keep separate conversations and drafts.
+    val panel = remember(chat) {
         movableContentOf { panelModifier: Modifier, resizable: Boolean, suggestions: List<String>, footInset: Dp ->
             ChatPanel(
                 model = chat,
@@ -437,6 +441,7 @@ fun BrowserScreen(
                     // While the panel is open the page keeps a sliver at least, so its view never loses its session.
                     val pageWeight = if (bottomPanel) (1f - chatFraction).coerceAtLeast(0.05f) else 1f
                     Box(if (fullChat) Modifier.fillMaxWidth().height(0.dp) else Modifier.weight(pageWeight).fillMaxWidth()) {
+                        var captureHandle by remember { mutableStateOf<(suspend () -> Bitmap?)?>(null) }
                         AndroidView(
                             factory = { context ->
                                 GeckoView(context).apply {
@@ -444,7 +449,9 @@ fun BrowserScreen(
                                     // shows password managers unless they say they matter.
                                     importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_YES
                                     setSession(tab.session)
-                                    controller.capturePage = { capturePixels().await() }
+                                    val capture: suspend () -> Bitmap? = { capturePixels().await() }
+                                    captureHandle = capture
+                                    controller.capturePage = capture
                                     pageView = this
                                 }
                             },
@@ -456,8 +463,9 @@ fun BrowserScreen(
                                 }
                             },
                             onRelease = { view ->
-                                pageView = null
-                                controller.capturePage = null
+                                if (pageView === view) pageView = null
+                                if (controller.capturePage === captureHandle) controller.capturePage = null
+                                captureHandle = null
                                 view.releaseSession()
                             },
                             modifier = Modifier.fillMaxSize(),
@@ -531,6 +539,7 @@ private fun CommandBar(
     val progress by controller.progress.collectAsState()
     val canGoBack by controller.canGoBack.collectAsState()
     val canGoForward by controller.canGoForward.collectAsState()
+    val isSecure by controller.isSecure.collectAsState()
     val tabs by controller.tabs.collectAsState()
     val currentTab by controller.current.collectAsState()
     val privateTab = currentTab.private
@@ -554,7 +563,7 @@ private fun CommandBar(
     if (tabsOpen) TabsSheet(controller, onDismiss = { tabsOpen = false })
     // The post this page shows, once X has sent the page its video.
     val xVersion by xVideos.version.collectAsState()
-    val xPost = remember(url, xVersion) { xVideos.postAt(url) }
+    val xPost = remember(url, privateTab, xVersion) { xVideos.postAt(url, private = privateTab) }
     var savingVideo by remember { mutableStateOf(false) }
     if (savingVideo) xPost?.let { SaveVideoSheet(it, onSave = onSaveVideo, onDismiss = { savingVideo = false }) }
 
@@ -679,7 +688,7 @@ private fun CommandBar(
                     Icon(
                         when {
                             onStartPage -> Icons.Outlined.Search
-                            url.startsWith("https://") -> Icons.Outlined.Lock
+                            isSecure -> Icons.Outlined.Lock
                             else -> Icons.Outlined.Public
                         },
                         contentDescription = null,
@@ -899,6 +908,7 @@ private fun FindRow(
     val scope = rememberCoroutineScope()
     var result by remember { mutableStateOf<FindResult?>(null) }
     val requester = remember { FocusRequester() }
+    DisposableEffect(Unit) { onDispose { controller.clearFind() } }
     LaunchedEffect(Unit) { requester.requestFocus() }
     LaunchedEffect(query.text) {
         if (query.text.isEmpty()) {
@@ -909,8 +919,9 @@ private fun FindRow(
             result = controller.find(query.text)
         }
     }
+    val latestQuery by rememberUpdatedState(query)
     fun step(backwards: Boolean) {
-        if (query.text.isEmpty()) return
+        if (latestQuery.text.isEmpty()) return
         scope.launch { result = controller.find(null, backwards) }
     }
     LaunchedEffect(next) { for (backwards in next) step(backwards) }

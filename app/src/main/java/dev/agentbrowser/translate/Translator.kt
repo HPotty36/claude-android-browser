@@ -1,7 +1,10 @@
 package dev.agentbrowser.translate
 
 import dev.agentbrowser.agent.ClaudeError
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.channels.ReceiveChannel
@@ -13,6 +16,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.Semaphore
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.sync.withPermit
+import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonPrimitive
@@ -122,6 +126,7 @@ fun joinPieces(texts: List<String>): String = texts.withIndex().joinToString("")
 fun splitPieces(text: String, count: Int): List<String>? {
     val markers = PIECE_MARKER.findAll(text).toList()
     if (markers.map { it.groupValues[1].toIntOrNull() } != (1..count).toList()) return null
+    if (markers.isNotEmpty() && text.substring(0, markers.first().range.first).isNotBlank()) return null
     return markers.mapIndexed { index, marker ->
         val end = markers.getOrNull(index + 1)?.range?.first ?: text.length
         text.substring(marker.range.last + 1, end)
@@ -168,6 +173,8 @@ private sealed interface Entry {
 private fun passing(e: Exception) =
     e is ClaudeError.Network || (e is ClaudeError.Api && (e.status == 429 || e.status >= 500))
 
+private const val MAX_CONSECUTIVE_NETWORK_FAILURES = 3
+
 /**
  * Translates a page a chunk at a time, a few chunks at once, putting each back as soon as it is ready. The text on
  * screen goes first, in a request of [firstChunkChars], so the user sees the page change within seconds.
@@ -179,40 +186,69 @@ class Translator(
     private val parallel: Int = 4,
     /** The pauses before asking again when the API is busy or the connection drops; one try more for each. */
     private val retryDelaysMs: List<Long> = listOf(2_000, 6_000),
+    /** Caps recursive half-splitting on unreadable replies so a hostile page cannot amplify API spend. */
+    private val maxSplitDepth: Int = 2,
+    /** Hard cap on translation API calls made for one page pass. */
+    private val maxRequests: Int = 120,
 ) {
     /** The client's answer, asked for again after each of [retryDelaysMs] while the failure is a passing one. */
-    private suspend fun request(texts: List<String>, target: TranslateTarget): List<String> {
+    private suspend fun request(texts: List<String>, target: TranslateTarget, aborted: AtomicBoolean): List<String> {
         for (pause in retryDelaysMs) {
             try {
                 return client.translate(texts, target)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                if (!passing(e)) throw e
+                if (!passing(e) || aborted.get()) throw e
             }
             delay(pause)
+            if (aborted.get()) throw ClaudeError.Network()
         }
         return client.translate(texts, target)
     }
 
     /**
      * A translation for each of [texts], null where none came. A reply that cannot be read is asked for again in
-     * halves, down to single texts: a long reply cut off at its size limit then fits. Any other failure (a refused
-     * key, a connection that stays down) would fail again however small the request, so it is not asked for again.
+     * halves up to [maxSplitDepth] levels within [budget]: a long reply cut off at its size limit then fits, while
+     * a hostile page cannot trigger unbounded API calls. Any other failure (a refused key, a connection that stays
+     * down) would fail again however small the request, so it is not asked for again.
      */
-    private suspend fun ask(texts: List<String>, target: TranslateTarget, permits: Semaphore): List<String?> = try {
-        permits.withPermit { request(texts, target) }.takeIf { it.size == texts.size } ?: throw UnreadableTranslation()
-    } catch (e: CancellationException) {
-        throw e
-    } catch (e: UnreadableTranslation) {
-        if (texts.size == 1) {
-            listOf(null)
-        } else {
-            val half = texts.size / 2
-            ask(texts.subList(0, half), target, permits) + ask(texts.subList(half, texts.size), target, permits)
+    private suspend fun ask(
+        texts: List<String>,
+        target: TranslateTarget,
+        permits: Semaphore,
+        budget: AtomicInteger,
+        aborted: AtomicBoolean,
+        networkFailures: AtomicInteger,
+        depth: Int = 0,
+    ): List<String?> {
+        if (aborted.get() || budget.decrementAndGet() < 0) return texts.map { null }
+        return try {
+            val reply = permits.withPermit {
+                if (aborted.get()) return@withPermit null
+                request(texts, target, aborted)
+            } ?: return texts.map { null }
+            networkFailures.set(0)
+            reply.takeIf { it.size == texts.size } ?: throw UnreadableTranslation()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: ClaudeError.Auth) {
+            aborted.set(true)
+            texts.map { null }
+        } catch (e: ClaudeError.Network) {
+            if (networkFailures.incrementAndGet() >= MAX_CONSECUTIVE_NETWORK_FAILURES) aborted.set(true)
+            texts.map { null }
+        } catch (e: UnreadableTranslation) {
+            if (texts.size == 1 || depth >= maxSplitDepth || aborted.get() || budget.get() <= 0) {
+                texts.map { null }
+            } else {
+                val half = texts.size / 2
+                ask(texts.subList(0, half), target, permits, budget, aborted, networkFailures, depth + 1) +
+                    ask(texts.subList(half, texts.size), target, permits, budget, aborted, networkFailures, depth + 1)
+            }
+        } catch (e: Exception) {
+            texts.map { null }
         }
-    } catch (e: Exception) {
-        texts.map { null }
     }
 
     /** The paragraph's runs as request entries that each fit in a chunk. */
@@ -247,11 +283,16 @@ class Translator(
         val items = page.collect()
         // A paragraph goes as one string, so the model sees whole sentences and spaces them as it should. One too
         // long for a request goes in parts, so no reply runs past its size limit. What is on screen goes first.
-        val units = groupByBlock(items).flatMap { unitsOf(it) }.sortedBy { if (it.onScreen) 0 else 1 }
-        val chunks = chunkItems(units.mapIndexed { index, unit -> TextItem(index, unit.text) }, maxChunkChars, firstChunkChars)
-            .map { chunk -> chunk.map { units[it.id] } }
+        val chunks = withContext(Dispatchers.Default) {
+            val units = groupByBlock(items).flatMap { unitsOf(it) }.sortedBy { if (it.onScreen) 0 else 1 }
+            chunkItems(units.mapIndexed { index, unit -> TextItem(index, unit.text) }, maxChunkChars, firstChunkChars)
+                .map { chunk -> chunk.map { units[it.id] } }
+        }
         if (chunks.isNotEmpty()) onProgress(0, chunks.size)
         val permits = Semaphore(parallel)
+        val budget = AtomicInteger(maxRequests)
+        val aborted = AtomicBoolean(false)
+        val networkFailures = AtomicInteger(0)
         val progress = Mutex()
         // The parts of each long run that have come back; the run is put back once all of them have.
         val parts = mutableMapOf<Int, Array<String?>>()
@@ -259,7 +300,7 @@ class Translator(
         var translated = 0
         chunks.map { chunk ->
             async {
-                val texts = ask(chunk.map { it.text }, target, permits)
+                val texts = ask(chunk.map { it.text }, target, permits, budget, aborted, networkFailures)
                 val back = mutableListOf<TextItem>()
                 val retry = mutableListOf<TextItem>()
                 chunk.forEachIndexed { index, unit ->
@@ -279,8 +320,8 @@ class Translator(
                     }
                 }
                 // A paragraph whose markers came back broken is asked for again, piece by piece.
-                if (retry.isNotEmpty()) {
-                    ask(retry.map { it.text }, target, permits).forEachIndexed { at, text ->
+                if (retry.isNotEmpty() && !aborted.get()) {
+                    ask(retry.map { it.text }, target, permits, budget, aborted, networkFailures).forEachIndexed { at, text ->
                         if (text != null) back += TextItem(retry[at].id, text)
                     }
                 }
@@ -388,15 +429,20 @@ class ClaudeTranslationClient(private val ask: suspend (system: String, user: St
     }
 
     private suspend fun request(texts: List<String>, target: TranslateTarget, again: Boolean): List<String> {
-        val array = JsonArray(texts.map { JsonPrimitive(it) }).toString()
-        val instruction = if (again) {
-            "These pieces came back untranslated last time. Translate each one into ${target.english} now; " +
-                "do not copy the original."
-        } else {
-            "Translate each piece in this JSON array into ${target.english}."
+        val user = withContext(Dispatchers.Default) {
+            val array = JsonArray(texts.map { JsonPrimitive(it) }).toString()
+            val instruction = if (again) {
+                "These pieces came back untranslated last time. Translate each one into ${target.english} now; " +
+                    "do not copy the original."
+            } else {
+                "Translate each piece in this JSON array into ${target.english}."
+            }
+            "$instruction Reply with only the JSON array of translations, in the same order.\n\n$array"
         }
-        val user = "$instruction Reply with only the JSON array of translations, in the same order.\n\n$array"
-        return parseTranslations(ask(systemPrompt(target), user), texts.size) ?: throw UnreadableTranslation()
+        val reply = ask(systemPrompt(target), user)
+        return withContext(Dispatchers.Default) {
+            parseTranslations(reply, texts.size) ?: throw UnreadableTranslation()
+        }
     }
 
     private fun systemPrompt(target: TranslateTarget) = """

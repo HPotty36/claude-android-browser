@@ -94,8 +94,13 @@ fun DownloadsScreen(downloads: Downloads, onBack: () -> Unit) {
                     },
                     colors = rowColors,
                     modifier = Modifier.clickable {
+                        val ext = file.name.substringAfterLast('.', "").takeIf { it != file.name }?.lowercase()
+                        val byName = ext?.let { android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(it) }
+                        val serverMime = file.mime?.takeUnless {
+                            it.equals("application/vnd.android.package-archive", ignoreCase = true) && ext != "apk"
+                        }
                         val open = Intent(Intent.ACTION_VIEW)
-                            .setDataAndType(file.uri, file.mime ?: "*/*")
+                            .setDataAndType(file.uri, byName ?: serverMime ?: "*/*")
                             .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
                         val opened = runCatching { context.startActivity(Intent.createChooser(open, null)) }.isSuccess
                         if (!opened) Toast.makeText(context, s.noAppForFile, Toast.LENGTH_SHORT).show()

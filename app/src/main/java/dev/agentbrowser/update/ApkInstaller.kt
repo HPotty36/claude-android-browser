@@ -9,13 +9,35 @@ import android.os.Build
 import dev.agentbrowser.App
 import java.io.File
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.withContext
+
+/**
+ * Holds a pending system installer confirmation intent so a foreground Activity can launch it cleanly
+ * without being silently blocked by Android's Background Activity Launch (BAL) restrictions.
+ */
+object UpdateConfirmations {
+    private val _pending = MutableStateFlow<Intent?>(null)
+    val pending: StateFlow<Intent?> = _pending
+
+    fun offer(intent: Intent) {
+        _pending.value = intent
+    }
+
+    fun consume(): Intent? = _pending.value.also { _pending.value = null }
+
+    fun clear() {
+        _pending.value = null
+    }
+}
 
 /**
  * Hands an APK to the system installer. Android then asks the user to confirm, and refuses the file
  * unless it is signed with the same key as the installed app.
  */
 suspend fun installApk(context: Context, apk: File) = withContext(Dispatchers.IO) {
+    UpdateConfirmations.clear()
     val installer = context.packageManager.packageInstaller
     val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
         setAppPackageName(context.packageName)
@@ -47,15 +69,23 @@ class UpdateReceiver : BroadcastReceiver() {
             PackageInstaller.STATUS_PENDING_USER_ACTION -> {
                 @Suppress("DEPRECATION")
                 val confirm = intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)
-                val shown = confirm != null && runCatching {
-                    context.startActivity(confirm.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
-                }.isSuccess
-                if (!shown) updater.installFailed()
+                if (confirm == null) {
+                    updater.installFailed()
+                } else {
+                    // Expose the intent for the resumed foreground Activity to launch (BAL-safe on Android 10+).
+                    UpdateConfirmations.offer(confirm)
+                }
             }
             // On success the system replaces the running app, so there is nothing left to update here.
-            PackageInstaller.STATUS_SUCCESS -> Unit
-            PackageInstaller.STATUS_FAILURE_ABORTED -> updater.installFailed(cancelled = true)
-            else -> updater.installFailed()
+            PackageInstaller.STATUS_SUCCESS -> UpdateConfirmations.clear()
+            PackageInstaller.STATUS_FAILURE_ABORTED -> {
+                UpdateConfirmations.clear()
+                updater.installFailed(cancelled = true)
+            }
+            else -> {
+                UpdateConfirmations.clear()
+                updater.installFailed()
+            }
         }
     }
 }

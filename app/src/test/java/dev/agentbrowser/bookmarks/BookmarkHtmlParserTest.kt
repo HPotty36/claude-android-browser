@@ -44,4 +44,58 @@ class BookmarkHtmlParserTest {
         assertEquals(emptyList<ParsedBookmark>(), parseBookmarkHtml("not html at all <<<"))
 
     @Test fun emptyInputReturnsEmpty() = assertEquals(emptyList<ParsedBookmark>(), parseBookmarkHtml(""))
+
+    @Test fun blankFolderHeadingIsDroppedAndSlashesAreSanitized() {
+        val html = """
+            <DL>
+              <DT><H3>   </H3>
+              <DL>
+                <DT><H3>UI/UX</H3>
+                <DL>
+                  <DT><A HREF="https://design.example/">Design</A>
+                </DL>
+              </DL>
+            </DL>
+        """.trimIndent()
+        assertEquals(
+            listOf(ParsedBookmark("Design", "https://design.example/", "UI∕UX")),
+            parseBookmarkHtml(html),
+        )
+    }
+
+    @Test fun explicitClosingDtAndDdDescriptionKeepFolder() {
+        val html = """
+            <DL>
+              <DT><H3>Docs</H3></DT>
+              <DD>Folder note</DD>
+              <DL>
+                <DT><A HREF="https://docs.example/">Guide</A></DT>
+              </DL>
+            </DL>
+        """.trimIndent()
+        assertEquals(
+            listOf(ParsedBookmark("Guide", "https://docs.example/", "Docs")),
+            parseBookmarkHtml(html),
+        )
+    }
+
+    @Test fun oversizedUrlsAreSkippedAndLongTitlesAndFoldersAreCapped() {
+        val hugeUrl = "https://example.com/" + "a".repeat(9_000)
+        val hugeTitle = "T".repeat(1_000)
+        val hugeFolder = "F".repeat(700)
+        val html = """
+            <DL>
+              <DT><H3>$hugeFolder</H3>
+              <DL>
+                <DT><A HREF="$hugeUrl">Skipped</A>
+                <DT><A HREF="https://ok.example/">$hugeTitle</A>
+              </DL>
+            </DL>
+        """.trimIndent()
+        val parsed = parseBookmarkHtml(html)
+        assertEquals(1, parsed.size)
+        assertEquals("https://ok.example/", parsed.single().url)
+        assertEquals(MAX_BOOKMARK_TITLE, parsed.single().title.length)
+        assertEquals(MAX_BOOKMARK_FOLDER, parsed.single().folder.length)
+    }
 }

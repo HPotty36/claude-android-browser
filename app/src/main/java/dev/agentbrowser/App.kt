@@ -90,6 +90,10 @@ class App : Application() {
                 pagePrompts.closed(tab.session)
                 sitePermissions.closed(tab.session)
                 uploads.drop(tab.session)
+                if (tab.private && controller.tabs.value.none { it !== tab && it.private }) {
+                    xVideos.clearPrivate()
+                    if (privateChatLazy.isInitialized()) privateChatLazy.value.newChat()
+                }
             }
             controller.historyDelegate = BrowsingHistory(history, scope)
             controller.onTitleChange = { tab, title ->
@@ -101,7 +105,9 @@ class App : Application() {
             controller.strings = settings::strings
             controller.onPageLoaded = { tab -> translations.onPageLoaded(tab) }
             // Reading one of X's answers can take a moment; the engine's thread does not wait for it.
-            controller.onXAnswer = { body, page -> scope.launch(Dispatchers.Default) { xVideos.take(body, page) } }
+            controller.onXAnswer = { body, page, private ->
+                scope.launch(Dispatchers.Default) { xVideos.take(body, page, private) }
+            }
             controller.onDownload = { response ->
                 fun header(name: String) = response.headers.entries.firstOrNull { it.key.equals(name, ignoreCase = true) }?.value
                 val body = response.body
@@ -147,8 +153,9 @@ class App : Application() {
 
     /** Saves the video the current page's post has, at its best quality; null when the page has none known. */
     private suspend fun saveCurrentVideo(): String? {
-        val url = browser.url.value
-        val post = xVideos.postAt(url) ?: return null
+        val tab = browser.current.value
+        val url = tab.url.value
+        val post = xVideos.postAt(url, private = tab.private) ?: return null
         // An address that points at the second of several videos saves that one.
         val index = ((xPostRef(url)?.video ?: 1) - 1).coerceIn(0, post.videos.lastIndex)
         val name = xFileName(post, index, post.videos.size)
@@ -171,9 +178,24 @@ class App : Application() {
         )
     }
 
-    val chat: ChatViewModel by lazy {
+    private fun newChatModel(): ChatViewModel {
         val client = HttpClaudeClient(settings::apiKeyBlocking, settings::modelBlocking)
         val loop = AgentLoop(client, browser.pageDriver, videoSaver = ::saveCurrentVideo, strings = settings::strings)
-        ChatViewModel(loop, scope, settings::strings)
+        return ChatViewModel(loop, scope, settings::strings)
+    }
+
+    private val normalChatLazy = lazy { newChatModel() }
+    private val privateChatLazy = lazy { newChatModel() }
+
+    /** Separate chat sessions for normal and private tabs so private page data never leaks across. */
+    fun chatFor(private: Boolean): ChatViewModel = if (private) privateChatLazy.value else normalChatLazy.value
+
+    /** The chat session for whichever tab is active now. */
+    val chat: ChatViewModel get() = chatFor(browser.current.value.private)
+
+    /** Wipes every initialized chat session, used when clearing browsing data. */
+    fun clearChats() {
+        if (normalChatLazy.isInitialized()) normalChatLazy.value.newChat()
+        if (privateChatLazy.isInitialized()) privateChatLazy.value.newChat()
     }
 }

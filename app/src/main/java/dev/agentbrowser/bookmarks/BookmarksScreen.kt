@@ -62,6 +62,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.semantics.selected
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import dev.agentbrowser.browser.displayHost
@@ -123,8 +125,19 @@ fun BookmarksScreen(
     var editing by remember { mutableStateOf<Bookmark?>(null) }
     var menuOpen by remember { mutableStateOf(false) }
 
-    val here = bookmarks.filter { it.folder == folder }
-    val inside = subfolders(folders, folder)
+    val here = remember(bookmarks, folder) { bookmarks.filter { it.folder == folder } }
+    val inside = remember(folders, folder) { subfolders(folders, folder) }
+    val folderCounts = remember(bookmarks, inside) {
+        if (inside.isEmpty()) emptyMap() else buildMap {
+            val targets = inside.toSet()
+            for (bookmark in bookmarks) {
+                if (bookmark.folder.isEmpty()) continue
+                for (ancestor in ancestorsOf(bookmark.folder)) {
+                    if (ancestor in targets) put(ancestor, (get(ancestor) ?: 0) + 1)
+                }
+            }
+        }
+    }
     fun stopChoosing() {
         choosing = false
         chosen = emptySet()
@@ -205,7 +218,7 @@ fun BookmarksScreen(
                     }
                 }
                 items(inside, key = { "folder:$it" }) { path ->
-                    val count = bookmarks.count { isWithin(it.folder, path) }
+                    val count = folderCounts[path] ?: 0
                     var rowMenu by remember { mutableStateOf(false) }
                     ListItem(
                         headlineContent = { Text(nameOf(path), maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -295,15 +308,18 @@ fun BookmarksScreen(
                         colors = ListItemDefaults.colors(
                             containerColor = if (isChosen) colors.secondaryContainer else Color.Transparent,
                         ),
-                        modifier = Modifier.animateItem().combinedClickable(
-                            onClick = {
-                                if (choosing) chosen = if (isChosen) chosen - bookmark.id else chosen + bookmark.id else onOpen(bookmark.url)
-                            },
-                            onLongClick = {
-                                choosing = true
-                                chosen = chosen + bookmark.id
-                            },
-                        ),
+                        modifier = Modifier
+                            .animateItem()
+                            .semantics { if (choosing) selected = isChosen }
+                            .combinedClickable(
+                                onClick = {
+                                    if (choosing) chosen = if (isChosen) chosen - bookmark.id else chosen + bookmark.id else onOpen(bookmark.url)
+                                },
+                                onLongClick = {
+                                    choosing = true
+                                    chosen = chosen + bookmark.id
+                                },
+                            ),
                     )
                 }
             }
@@ -314,6 +330,7 @@ fun BookmarksScreen(
                 title = s.newFolder,
                 initial = "",
                 error = nameError,
+                onErrorClear = { nameError = null },
                 onConfirm = { name ->
                     scope.launch {
                         if (repo.createFolder(folder, name) == null) {
@@ -335,6 +352,7 @@ fun BookmarksScreen(
                 title = s.renameFolder,
                 initial = nameOf(path),
                 error = nameError,
+                onErrorClear = { nameError = null },
                 onConfirm = { name ->
                     scope.launch {
                         val renamed = repo.renameFolder(path, name)

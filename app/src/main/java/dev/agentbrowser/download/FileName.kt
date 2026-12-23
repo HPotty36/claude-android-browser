@@ -5,7 +5,7 @@ import java.net.URLDecoder
 private val EXTENDED_NAME = Regex("filename\\*\\s*=\\s*([\\w-]+)'[^']*'([^;]+)", RegexOption.IGNORE_CASE)
 private val QUOTED_NAME = Regex("filename\\s*=\\s*\"([^\"]*)\"", RegexOption.IGNORE_CASE)
 private val PLAIN_NAME = Regex("filename\\s*=\\s*([^;]+)", RegexOption.IGNORE_CASE)
-private val UNSAFE = Regex("[\\\\/:*?\"<>|\\u0000-\\u001f]")
+private val UNSAFE = Regex("[\\\\/:*?\"<>|\\p{Cc}\\p{Cf}]")
 
 private val EXTENSIONS = mapOf(
     "video/mp4" to "mp4", "video/webm" to "webm", "audio/mpeg" to "mp3", "audio/mp4" to "m4a",
@@ -32,11 +32,20 @@ fun downloadFileName(contentDisposition: String?, url: String, contentType: Stri
     val given = EXTENDED_NAME.find(header)?.let { decoded(it.groupValues[2].trim(), it.groupValues[1]) }
         ?: QUOTED_NAME.find(header)?.groupValues?.get(1)
         ?: PLAIN_NAME.find(header)?.groupValues?.get(1)?.trim()
-    val path = url.substringBefore('#').substringBefore('?').substringAfter("://").substringAfter('/', "")
+    val path = if ("://" in url) url.substringBefore('#').substringBefore('?').substringAfter("://").substringAfter('/', "") else ""
     val fromUrl = decoded(path.trimEnd('/').substringAfterLast('/'))
     // Only the last part of a path counts: a name must not climb out of the folder.
     val raw = (given?.takeIf { it.isNotBlank() } ?: fromUrl).replace('\\', '/').substringAfterLast('/')
-    val name = UNSAFE.replace(raw, " ").trim().trim('.').take(120).trim().ifEmpty { "download" }
+    val cleaned = UNSAFE.replace(raw, " ").trim().trim('.').trim()
+    val rawExt = cleaned.substringAfterLast('.', "").takeIf { it.length in 1..5 && it != cleaned && ' ' !in it }
+    val name = if (cleaned.length <= 120) {
+        cleaned.ifEmpty { "download" }
+    } else if (rawExt != null) {
+        val stem = cleaned.substringBeforeLast('.').take((120 - rawExt.length - 1).coerceAtLeast(1)).trim().trim('.')
+        if (stem.isEmpty()) "download.$rawExt" else "$stem.$rawExt"
+    } else {
+        cleaned.take(120).trim().trim('.').ifEmpty { "download" }
+    }
     val hasEnding = name.substringAfterLast('.', "").let { it.length in 1..5 && it != name }
     val ending = EXTENSIONS[bareMimeType(contentType)]
     return if (hasEnding || ending == null) name else "$name.$ending"

@@ -57,4 +57,36 @@ class PasswordCsvParserTest {
     }
 
     @Test fun emptyInputReturnsEmpty() = assertEquals(CsvParseResult(emptyList(), 0), parsePasswordCsv(""))
+
+    @Test fun midFieldQuoteDoesNotSwallowFollowingRows() {
+        val r = parsePasswordCsv(
+            "url,username,password\n" +
+                "https://a.com/,me,pa\"ss\n" +
+                "https://b.com/,you,pw2\n",
+        )
+        assertEquals(
+            listOf(
+                ParsedLogin("https://a.com", "me", "pa\"ss"),
+                ParsedLogin("https://b.com", "you", "pw2"),
+            ),
+            r.logins,
+        )
+    }
+
+    @Test fun defaultPortsAreStrippedAndUnderscoreHostsAccepted() {
+        val r = parsePasswordCsv(
+            "url,username,password\n" +
+                "https://ex.com:443/login,me,pw1\n" +
+                "http://ex.com:80/login,me,pw2\n" +
+                "https://my_app.internal:8443/a,admin,pw3\n",
+        )
+        assertEquals(
+            listOf(
+                ParsedLogin("https://ex.com", "me", "pw1"),
+                ParsedLogin("http://ex.com", "me", "pw2"),
+                ParsedLogin("https://my_app.internal:8443", "admin", "pw3"),
+            ),
+            r.logins,
+        )
+    }
 }

@@ -25,9 +25,11 @@ class DesktopSiteTest {
     }
 
     @Test fun anOrdinaryAddressIsLeftAlone() {
-        listOf("https://www.naver.com/", "https://example.com/m/page", "https://mail.google.com/", "https://m.kr/", "about:blank",
-            "https://example.com/?next=https://m.naver.com/", "not a url", "")
-            .forEach { assertNull(it, desktopUrl(it)) }
+        listOf(
+            "https://www.naver.com/", "https://example.com/m/page", "https://mail.google.com/", "https://m.kr/", "about:blank",
+            "https://example.com/?next=https://m.naver.com/", "not a url", "",
+            "https://foo.m.com/secret?token=1", "https://m.co.uk/page", "https://m.co.kr/page",
+        ).forEach { assertNull(it, desktopUrl(it)) }
     }
 
     @Test fun aMonitorIsMeasuredByItsShorterSide() = assertEquals(1080, smallestSideDp(1920, 1080, density = 1f))

@@ -1,7 +1,12 @@
 package dev.agentbrowser.settings
 
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.view.WindowManager
 import androidx.compose.material3.AlertDialog
 import androidx.compose.foundation.clickable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.rememberCoroutineScope
 import kotlinx.coroutines.launch
 import dev.agentbrowser.translate.TranslateTarget
@@ -48,10 +53,12 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.unit.dp
@@ -61,6 +68,12 @@ import dev.agentbrowser.browser.displayHost
 import dev.agentbrowser.ui.Language
 import dev.agentbrowser.ui.ScreenScaffold
 import dev.agentbrowser.ui.SectionLabel
+
+private tailrec fun Context.findActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.findActivity()
+    else -> null
+}
 
 @Composable
 fun SettingsScreen(
@@ -97,9 +110,19 @@ fun SettingsScreen(
 @Composable
 private fun ApiKeyField(settings: AppSettings) {
     val s = LocalStrings.current
+    val context = LocalContext.current
     val hint by settings.apiKeyHint.collectAsState()
     var draft by remember { mutableStateOf("") }
     var visible by remember { mutableStateOf(false) }
+
+    DisposableEffect(visible) {
+        val window = if (visible) context.findActivity()?.window else null
+        val alreadySecure = window != null && (window.attributes.flags and WindowManager.LayoutParams.FLAG_SECURE) != 0
+        if (window != null && !alreadySecure) window.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        onDispose {
+            if (window != null && !alreadySecure) window.clearFlags(WindowManager.LayoutParams.FLAG_SECURE)
+        }
+    }
 
     Column(Modifier.padding(horizontal = 16.dp)) {
         OutlinedTextField(
@@ -110,6 +133,10 @@ private fun ApiKeyField(settings: AppSettings) {
             supportingText = {
                 Text(hint?.let { s.apiKeySaved(it) } ?: s.apiKeyNote)
             },
+            keyboardOptions = KeyboardOptions(
+                keyboardType = KeyboardType.Password,
+                autoCorrectEnabled = false,
+            ),
             visualTransformation = if (visible) VisualTransformation.None else PasswordVisualTransformation(),
             trailingIcon = {
                 IconButton(onClick = { visible = !visible }) {

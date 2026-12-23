@@ -17,6 +17,7 @@ import java.io.File
 import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -26,6 +27,8 @@ import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
@@ -80,7 +83,7 @@ class Downloads(
     /** Goes up whenever a file is saved or deleted, so the list of saved files knows to read again. */
     val version: StateFlow<Int> = _version
 
-    private var nextId = 1
+    private val nextId = AtomicInteger(1)
 
     /** Saves what a page handed over. [body] is closed here, whatever happens. */
     fun save(name: String, mime: String?, length: Long?, body: InputStream) {
@@ -90,10 +93,18 @@ class Downloads(
     /** Fetches [url] and saves it as [name]. */
     fun fetch(url: String, name: String, mime: String?) {
         start(name, mime) { out, onProgress ->
-            client.newCall(Request.Builder().url(url).build()).execute().use { response ->
-                if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
-                val body = response.body ?: throw IOException("empty answer")
-                body.byteStream().use { copy(it, out, body.contentLength().takeIf { size -> size > 0 }, onProgress) }
+            val call = client.newCall(Request.Builder().url(url).build())
+            val cancelHandle = kotlin.coroutines.coroutineContext[Job]?.invokeOnCompletion {
+                if (it is CancellationException) call.cancel()
+            }
+            try {
+                call.execute().use { response ->
+                    if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
+                    val body = response.body ?: throw IOException("empty answer")
+                    body.byteStream().use { copy(it, out, body.contentLength().takeIf { size -> size > 0 }, onProgress) }
+                }
+            } finally {
+                cancelHandle?.dispose()
             }
         }
     }
@@ -105,7 +116,7 @@ class Downloads(
 
     /** Takes a failed download off the list. */
     fun dismiss(task: DownloadTask) {
-        _tasks.value = _tasks.value - task
+        _tasks.update { it - task }
         notifications()?.cancel(task.id)
     }
 
@@ -115,29 +126,30 @@ class Downloads(
         onEnd: () -> Unit = {},
         write: suspend (OutputStream, (Float?) -> Unit) -> Unit,
     ) {
-        val task = DownloadTask(nextId++, name)
-        _tasks.value = listOf(task) + _tasks.value
+        val task = DownloadTask(nextId.getAndIncrement(), name)
+        _tasks.update { listOf(task) + it }
         _events.tryEmit(DownloadEvent.Started(name))
         task.job = scope.launch(Dispatchers.IO) {
             var shown = -1
             try {
-                notifyProgress(task, null)
+                if (isActive) notifyProgress(task, null)
                 store(name, mime) { out ->
                     write(out) { progress ->
                         task._progress.value = progress
                         // The notification is told once per percent, not once per piece read.
                         val percent = progress?.let { (it * 100).toInt() } ?: -1
-                        if (percent != shown) {
+                        if (percent != shown && isActive) {
                             shown = percent
                             notifyProgress(task, progress)
                         }
                     }
                 }
-                _tasks.value = _tasks.value - task
-                _version.value++
+                _tasks.update { it - task }
+                _version.update { it + 1 }
                 notifyDone(task)
                 _events.tryEmit(DownloadEvent.Finished(name))
             } catch (e: CancellationException) {
+                notifications()?.cancel(task.id)
                 throw e
             } catch (e: Exception) {
                 task._failed.value = true
@@ -194,11 +206,14 @@ class Downloads(
     }
 
     private fun unusedFile(dir: File, name: String): File {
-        val stem = name.substringBeforeLast('.')
-        val ending = name.substringAfterLast('.', "").let { if (it.isEmpty() || it == name) "" else ".$it" }
-        var file = File(dir, name)
+        val safeName = downloadFileName("attachment; filename=\"$name\"", "", null)
+        val stem = safeName.substringBeforeLast('.')
+        val ending = safeName.substringAfterLast('.', "").let { if (it.isEmpty() || it == safeName) "" else ".$it" }
+        val base = dir.canonicalFile
+        var file = File(base, safeName)
         var count = 1
-        while (file.exists()) file = File(dir, "$stem (${count++})$ending")
+        while (file.exists()) file = File(base, "$stem (${count++})$ending")
+        check(file.canonicalFile.parentFile == base) { "unexpected download path" }
         return file
     }
 
@@ -208,9 +223,17 @@ class Downloads(
      */
     suspend fun saved(): List<SavedFile> = withContext(Dispatchers.IO) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) {
+            val authority = "${context.packageName}.files"
             return@withContext context.getExternalFilesDir("download")?.listFiles().orEmpty()
+                .filter { it.isFile }
                 .sortedByDescending { it.lastModified() }
-                .map { SavedFile(Uri.fromFile(it), it.name, it.length(), null) }
+                .mapNotNull { file ->
+                    val uri = runCatching { androidx.core.content.FileProvider.getUriForFile(context, authority, file) }.getOrNull()
+                        ?: return@mapNotNull null
+                    val ext = file.name.substringAfterLast('.', "").lowercase()
+                    val mime = android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext)
+                    SavedFile(uri, file.name, file.length(), mime)
+                }
         }
         val columns = arrayOf(
             MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME,
@@ -221,7 +244,7 @@ class Downloads(
             context.contentResolver.query(
                 MediaStore.Downloads.EXTERNAL_CONTENT_URI, columns,
                 "${MediaStore.MediaColumns.RELATIVE_PATH} LIKE ? AND ${MediaStore.MediaColumns.IS_PENDING} = 0",
-                arrayOf("Download/$DOWNLOAD_FOLDER%"),
+                arrayOf("Download/$DOWNLOAD_FOLDER/%"),
                 "${MediaStore.MediaColumns.DATE_ADDED} DESC",
             )?.use { rows ->
                 while (rows.moveToNext()) {
@@ -244,7 +267,7 @@ class Downloads(
                 else context.contentResolver.delete(file.uri, null, null)
             }
         }
-        _version.value++
+        _version.update { it + 1 }
     }
 
     // Notifications. Without the permission (Android 13 and later ask for it) these calls do nothing.

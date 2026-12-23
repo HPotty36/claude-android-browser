@@ -31,6 +31,17 @@ class ExternalLinkTest {
         assertEquals("ispmobile://pay", externalLinkLabel("intent://pay?x=1#Intent;scheme=ispmobile;end"))
     }
 
+    @Test fun duplicateOrTrailingIntentParametersCannotSpoofTheLabel() {
+        assertEquals(
+            "com.evil.app",
+            externalLinkLabel("intent://x#Intent;package=com.trusted.app;package=com.evil.app;scheme=evil;end"),
+        )
+        assertEquals(
+            "evil://x",
+            externalLinkLabel("intent://x#Intent;scheme=evil;end;package=com.trusted.app"),
+        )
+    }
+
     // A page's link menu opens web pages only: the app's own loads skip the engine's guard against these.
     @Test fun onlyWebPagesCanBeOpenedFromTheLinkMenu() {
         listOf("https://example.com/a", "HTTP://EXAMPLE.COM").forEach { assertTrue(it, isHttpLink(it)) }

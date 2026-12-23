@@ -45,4 +45,16 @@ class FoldersTest {
         assertEquals("a∕b", cleanFolderName("a/b"))
         assertNull(cleanFolderName("   "))
     }
+
+    @Test fun ancestorsDropBlankSegments() {
+        assertEquals(listOf("Sub"), ancestorsOf("/Sub"))
+        assertEquals(listOf("a", "a/b"), ancestorsOf("a//b/"))
+        assertEquals(emptyList<String>(), ancestorsOf("///"))
+    }
+
+    @Test fun cleanFolderPathDropsBlankSegmentsAndCapsLength() {
+        assertEquals("a/b", cleanFolderPath(" /a / / b/ "))
+        assertEquals("", cleanFolderPath(" / / "))
+        assertEquals("a/b", cleanFolderPath("a/b/cccc", maxLength = 4))
+    }
 }

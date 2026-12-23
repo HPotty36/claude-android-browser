@@ -25,6 +25,7 @@
       if (size <= MAX_BYTES) {
         size += event.data.byteLength;
         if (size <= MAX_BYTES) chunks.push(event.data);
+        else chunks.length = 0;
       }
     };
     filter.onstop = () => {
@@ -38,7 +39,7 @@
         if (body.includes("video.twimg.com")) {
           // The page that asked, for answers that do not say which post they belong to.
           const page = details.type === "main_frame" ? details.url : details.documentUrl || details.originUrl || "";
-          browser.runtime.sendNativeMessage("xmedia", { body, page });
+          browser.runtime.sendNativeMessage("xmedia", { body, page, private: details.incognito === true }).catch(() => {});
         }
       } catch (e) {
         // Something that cannot be read is no reason to disturb the page.
@@ -52,5 +53,5 @@
 
   browser.webRequest.onBeforeRequest.addListener(read, { urls: FROM_X, types: ["main_frame", "xmlhttprequest"] }, ["blocking"]);
   // The app holds the first page back until this arrives, so that page is read too.
-  browser.runtime.sendNativeMessage("xmedia", { ready: true });
+  browser.runtime.sendNativeMessage("xmedia", { ready: true }).catch(() => {});
 })();

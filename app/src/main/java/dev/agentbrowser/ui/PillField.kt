@@ -16,6 +16,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.input.TextFieldValue
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -32,7 +33,7 @@ fun PillField(
     keyboardOptions: KeyboardOptions = KeyboardOptions.Default,
     keyboardActions: KeyboardActions = KeyboardActions.Default,
     leading: @Composable () -> Unit = {},
-    trailing: @Composable () -> Unit = {},
+    trailing: (@Composable () -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     BasicTextField(
@@ -50,17 +51,23 @@ fun PillField(
                 Modifier
                     .heightIn(min = minHeight)
                     .background(colors.surfaceContainerHigh, RoundedCornerShape(minHeight / 2))
-                    .padding(start = 12.dp),
+                    .padding(start = 12.dp, end = if (trailing == null) 12.dp else 0.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 leading()
                 Box(Modifier.weight(1f).padding(vertical = 8.dp)) {
                     if (value.text.isEmpty()) {
-                        Text(placeholder, style = MaterialTheme.typography.bodyLarge, color = colors.onSurfaceVariant)
+                        Text(
+                            placeholder,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = colors.onSurfaceVariant,
+                            maxLines = if (singleLine) 1 else maxLines,
+                            overflow = TextOverflow.Ellipsis,
+                        )
                     }
                     field()
                 }
-                trailing()
+                trailing?.invoke()
             }
         },
     )

@@ -110,4 +110,38 @@ class ChatViewModelTest {
         model.send("둘")
         assertEquals(1, client.calls[1].size)
     }
+
+    @Test fun newChatWhileRunningDoesNotCorruptNextChat() = runTest(UnconfinedTestDispatcher()) {
+        driver.clickGate = CompletableDeferred()
+        val client = FakeClaudeClient(
+            { toolUse("tu_1", "click", """{"ref":1}""") },
+            { text("새 답장") },
+        )
+        val model = model(client)
+        model.send("첫 질문")
+        assertTrue(model.running.value)
+        model.newChat()
+        assertFalse(model.running.value)
+        assertEquals(emptyList<ChatItem>(), model.items.value)
+        driver.clickGate = null
+        model.send("둘째 질문")
+        assertFalse(model.running.value)
+        assertEquals(listOf(ChatItem.User("둘째 질문"), ChatItem.Assistant("새 답장")), model.items.value)
+        assertEquals(1, client.calls[1].size)
+    }
+
+    @Test fun stopThenSendImmediatelyKeepsNewRunActive() = runTest(UnconfinedTestDispatcher()) {
+        driver.clickGate = CompletableDeferred()
+        val client = FakeClaudeClient(
+            { toolUse("tu_1", "click", """{"ref":1}""") },
+            { text("두 번째 완료") },
+        )
+        val model = model(client)
+        model.send("첫째")
+        model.stop()
+        driver.clickGate = null
+        model.send("둘째")
+        assertFalse(model.running.value)
+        assertEquals(ChatItem.Assistant("두 번째 완료"), model.items.value.last())
+    }
 }

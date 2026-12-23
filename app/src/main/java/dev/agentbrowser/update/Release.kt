@@ -26,11 +26,15 @@ fun parseRelease(json: String): Release? = runCatching {
     val tag = root["tag_name"].text() ?: return null
     val apk = root["assets"]?.jsonArray?.map { it.jsonObject }
         ?.firstOrNull { it["name"].text()?.endsWith(".apk", ignoreCase = true) == true } ?: return null
+    val url = apk["browser_download_url"].text()?.trim() ?: return null
+    if (!url.startsWith("https://", ignoreCase = true) && !url.startsWith("http://", ignoreCase = true)) return null
+    val size = (apk["size"] as? JsonPrimitive)?.longOrNull ?: return null
+    if (size <= 0L) return null
     Release(
         version = tag.removePrefix("v").removePrefix("V"),
         notes = root["body"].text().orEmpty().trim(),
-        apkUrl = apk["browser_download_url"].text() ?: return null,
-        apkSize = (apk["size"] as? JsonPrimitive)?.longOrNull ?: return null,
+        apkUrl = url,
+        apkSize = size,
         sha256 = apk["digest"].text()?.takeIf { it.startsWith("sha256:") }?.removePrefix("sha256:")?.lowercase(),
     )
 }.getOrNull()

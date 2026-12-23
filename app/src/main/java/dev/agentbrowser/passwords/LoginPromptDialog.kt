@@ -28,6 +28,14 @@ fun LoginPromptDialog(prompt: LoginPrompt) {
             title = { Text(s.chooseAccount) },
             text = {
                 Column {
+                    if (prompt.origin.isNotBlank()) {
+                        Text(
+                            prompt.origin,
+                            color = androidx.compose.material3.MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = androidx.compose.material3.MaterialTheme.typography.bodySmall,
+                            modifier = Modifier.padding(bottom = 8.dp),
+                        )
+                    }
                     prompt.usernames.forEachIndexed { index, username ->
                         Text(
                             username.ifEmpty { s.noUsername },

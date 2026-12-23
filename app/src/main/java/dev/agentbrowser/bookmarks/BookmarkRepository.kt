@@ -7,6 +7,8 @@ import dev.agentbrowser.data.ImportResult
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /** [folder] is the path of the folder it is in, "" at the top level. [pinnedAt] is 0 unless it is on the start page. */
@@ -27,6 +29,7 @@ data class Removal(val bookmarks: List<Bookmark>, val folders: List<String>) {
 }
 
 class BookmarkRepository(private val db: AppDatabase) {
+    private val writeMutex = Mutex()
     private val _all = MutableStateFlow(loadBookmarks())
     /** Every bookmark, in the order it was added. */
     val all: StateFlow<List<Bookmark>> = _all
@@ -36,15 +39,24 @@ class BookmarkRepository(private val db: AppDatabase) {
     val folders: StateFlow<List<String>> = _folders
 
     private fun loadBookmarks(): List<Bookmark> =
-        db.readableDatabase.rawQuery("SELECT id, title, url, folder, created_at, pinned_at FROM bookmarks ORDER BY id", null).use { c ->
+        db.readableDatabase.rawQuery(
+            "SELECT id, substr(title, 1, $MAX_BOOKMARK_TITLE), substr(url, 1, $MAX_BOOKMARK_URL), " +
+                "substr(folder, 1, $MAX_BOOKMARK_FOLDER), created_at, pinned_at FROM bookmarks ORDER BY id",
+            null,
+        ).use { c ->
             buildList {
                 while (c.moveToNext()) add(Bookmark(c.getLong(0), c.getString(1), c.getString(2), c.getString(3), c.getLong(4), c.getLong(5)))
             }
         }
 
     private fun loadFolders(): List<String> =
-        db.readableDatabase.rawQuery("SELECT path FROM folders ORDER BY path", null).use { c ->
-            buildList { while (c.moveToNext()) add(c.getString(0)) }
+        db.readableDatabase.rawQuery("SELECT substr(path, 1, $MAX_BOOKMARK_FOLDER) FROM folders ORDER BY path", null).use { c ->
+            buildList {
+                while (c.moveToNext()) {
+                    val path = c.getString(0)
+                    if (path.isNotEmpty()) add(path)
+                }
+            }
         }
 
     private fun reload() {
@@ -52,28 +64,35 @@ class BookmarkRepository(private val db: AppDatabase) {
         _folders.value = loadFolders()
     }
 
-    /** Runs [block] in one transaction, then publishes the result. */
-    private suspend fun <T> write(block: SQLiteDatabase.() -> T): T = withContext(Dispatchers.IO) {
-        val database = db.writableDatabase
-        database.beginTransaction()
-        try {
-            database.block().also { database.setTransactionSuccessful() }
-        } finally {
-            database.endTransaction()
-            reload()
+    /** Runs [block] in one serialized transaction, then publishes the result. */
+    private suspend fun <T> write(block: SQLiteDatabase.() -> T): T = writeMutex.withLock {
+        withContext(Dispatchers.IO) {
+            val database = db.writableDatabase
+            database.beginTransaction()
+            try {
+                database.block().also { database.setTransactionSuccessful() }
+            } finally {
+                database.endTransaction()
+                reload()
+            }
         }
     }
 
     private fun SQLiteDatabase.addFolder(path: String) {
-        ancestorsOf(path).forEach { insertWithOnConflict("folders", null, ContentValues().apply { put("path", it) }, SQLiteDatabase.CONFLICT_IGNORE) }
+        val clean = cleanFolderPath(path, MAX_BOOKMARK_FOLDER)
+        ancestorsOf(clean).forEach { insertWithOnConflict("folders", null, ContentValues().apply { put("path", it) }, SQLiteDatabase.CONFLICT_IGNORE) }
     }
 
-    private fun SQLiteDatabase.insert(title: String, url: String, folder: String, pinnedAt: Long = 0): Boolean {
-        addFolder(folder)
+    private fun SQLiteDatabase.insert(title: String, url: String, folder: String, pinnedAt: Long = 0, ensureFolder: Boolean = true): Boolean {
+        val cleanUrl = url.trim()
+        if (cleanUrl.isEmpty() || cleanUrl.length > MAX_BOOKMARK_URL) return false
+        val cleanFolder = cleanFolderPath(folder, MAX_BOOKMARK_FOLDER)
+        val cleanTitle = title.trim().ifEmpty { cleanUrl }.take(MAX_BOOKMARK_TITLE)
+        if (ensureFolder) addFolder(cleanFolder)
         val values = ContentValues().apply {
-            put("title", title)
-            put("url", url)
-            put("folder", folder)
+            put("title", cleanTitle)
+            put("url", cleanUrl)
+            put("folder", cleanFolder)
             put("created_at", System.currentTimeMillis())
             put("pinned_at", pinnedAt)
         }
@@ -82,13 +101,19 @@ class BookmarkRepository(private val db: AppDatabase) {
 
     /** Adds bookmarks whose URL is not saved yet; the rest are counted as skipped. */
     suspend fun import(items: List<ParsedBookmark>): ImportResult = write {
-        val added = items.count { insert(it.title, it.url, it.folder) }
+        val uniqueFolders = buildSet {
+            items.forEach { addAll(ancestorsOf(cleanFolderPath(it.folder, MAX_BOOKMARK_FOLDER))) }
+        }
+        uniqueFolders.forEach {
+            insertWithOnConflict("folders", null, ContentValues().apply { put("path", it) }, SQLiteDatabase.CONFLICT_IGNORE)
+        }
+        val added = items.count { insert(it.title, it.url, it.folder, ensureFolder = false) }
         ImportResult(added, items.size - added)
     }
 
     /** False when the URL is already bookmarked. */
     suspend fun add(title: String, url: String, folder: String = "", pinned: Boolean = false): Boolean = write {
-        insert(title.ifBlank { url }, url, folder, if (pinned) System.currentTimeMillis() else 0)
+        insert(title.trim().ifEmpty { url }, url, folder, if (pinned) System.currentTimeMillis() else 0)
     }
 
     private fun SQLiteDatabase.pinnedAt(id: Long): Long? =
@@ -100,10 +125,11 @@ class BookmarkRepository(private val db: AppDatabase) {
     /** Changes a saved bookmark's title, folder and whether it is on the start page. A blank title is left as it was. */
     suspend fun update(id: Long, title: String, folder: String, pinned: Boolean) = write {
         val current = pinnedAt(id) ?: return@write
-        addFolder(folder)
+        val cleanFolder = cleanFolderPath(folder, MAX_BOOKMARK_FOLDER)
+        addFolder(cleanFolder)
         val values = ContentValues().apply {
-            if (title.isNotBlank()) put("title", title.trim())
-            put("folder", folder)
+            if (title.isNotBlank()) put("title", title.trim().take(MAX_BOOKMARK_TITLE))
+            put("folder", cleanFolder)
             put("pinned_at", pinTime(current, pinned))
         }
         update("bookmarks", values, "id = ?", arrayOf(id.toString()))
@@ -117,23 +143,33 @@ class BookmarkRepository(private val db: AppDatabase) {
 
     /** Moves bookmarks into [folder]. */
     suspend fun move(ids: Collection<Long>, folder: String) = write {
-        addFolder(folder)
-        ids.forEach { update("bookmarks", ContentValues().apply { put("folder", folder) }, "id = ?", arrayOf(it.toString())) }
+        val cleanFolder = cleanFolderPath(folder, MAX_BOOKMARK_FOLDER)
+        addFolder(cleanFolder)
+        ids.forEach { update("bookmarks", ContentValues().apply { put("folder", cleanFolder) }, "id = ?", arrayOf(it.toString())) }
     }
+
+    private fun SQLiteDatabase.folderExists(path: String): Boolean =
+        rawQuery("SELECT 1 FROM folders WHERE path = ? LIMIT 1", arrayOf(path)).use { it.moveToFirst() }
 
     /** A new folder in [parent]; null when the name is empty or a folder there already has it. */
     suspend fun createFolder(parent: String, name: String): String? {
         val path = childPath(parent, cleanFolderName(name) ?: return null)
-        if (path in _folders.value) return null
-        return write { addFolder(path); path }
+        if (path.length > MAX_BOOKMARK_FOLDER) return null
+        return write {
+            if (folderExists(path)) return@write null
+            addFolder(path)
+            path
+        }
     }
 
     /** Gives a folder another name, with everything in it; null when the name is empty or already taken there. */
     suspend fun renameFolder(path: String, name: String): String? {
+        if (path.isEmpty()) return null
         val renamed = childPath(parentOf(path), cleanFolderName(name) ?: return null)
         if (renamed == path) return path
-        if (renamed in _folders.value) return null
+        if (renamed.length > MAX_BOOKMARK_FOLDER) return null
         return write {
+            if (folderExists(renamed)) return@write null
             val inside = loadFolders().filter { isWithin(it, path) }
             inside.forEach { delete("folders", "path = ?", arrayOf(it)) }
             inside.forEach { addFolder(movedPath(it, path, renamed)) }
@@ -148,18 +184,21 @@ class BookmarkRepository(private val db: AppDatabase) {
      * Deletes a folder and the folders in it. Their bookmarks are deleted too, or with [keepBookmarks] moved up to
      * the folder it was in.
      */
-    suspend fun deleteFolder(path: String, keepBookmarks: Boolean): Removal = write {
-        val folders = loadFolders().filter { isWithin(it, path) }
-        val bookmarks = loadBookmarks().filter { isWithin(it.folder, path) }
-        folders.forEach { delete("folders", "path = ?", arrayOf(it)) }
-        bookmarks.forEach {
-            if (keepBookmarks) {
-                update("bookmarks", ContentValues().apply { put("folder", parentOf(path)) }, "id = ?", arrayOf(it.id.toString()))
-            } else {
-                delete("bookmarks", "id = ?", arrayOf(it.id.toString()))
+    suspend fun deleteFolder(path: String, keepBookmarks: Boolean): Removal {
+        if (path.isEmpty()) return Removal(emptyList(), emptyList())
+        return write {
+            val folders = loadFolders().filter { isWithin(it, path) }
+            val bookmarks = loadBookmarks().filter { isWithin(it.folder, path) }
+            folders.forEach { delete("folders", "path = ?", arrayOf(it)) }
+            bookmarks.forEach {
+                if (keepBookmarks) {
+                    update("bookmarks", ContentValues().apply { put("folder", parentOf(path)) }, "id = ?", arrayOf(it.id.toString()))
+                } else {
+                    delete("bookmarks", "id = ?", arrayOf(it.id.toString()))
+                }
             }
+            Removal(bookmarks, folders)
         }
-        Removal(bookmarks, folders)
     }
 
     suspend fun delete(id: Long): Removal = deleteMany(listOf(id))

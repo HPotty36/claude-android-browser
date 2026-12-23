@@ -128,40 +128,73 @@ fun xVideoInText(text: String): XVideo? {
     return XVideo(thumbnailUrl = null, durationMs = null, gif = "/tweet_video/" in first, variants = variants)
 }
 
-/** The videos of the posts X has sent to the pages open in this browser, kept by post so any tab can ask. */
+/** The videos of the posts X has sent to the pages open in this browser, kept separate for normal and private tabs. */
 class XVideos(private val limit: Int = 400) {
-    private val posts = object : LinkedHashMap<String, XPost>(64, 0.75f, true) {
+    private fun lru() = object : LinkedHashMap<String, XPost>(64, 0.75f, true) {
         override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, XPost>): Boolean = size > limit
     }
+    private val normalPosts = lru()
+    private val privatePosts = lru()
     private val _version = MutableStateFlow(0)
-    /** Goes up whenever a post is added, so whoever shows a button for one looks again. */
+    /** Goes up whenever a post is added or cleared, so whoever shows a button for one looks again. */
     val version: StateFlow<Int> = _version
+
+    private fun store(private: Boolean) = if (private) privatePosts else normalPosts
 
     /**
      * Reads something X sent the page at [page] and keeps the posts with videos in it. What does not read as
      * one of X's usual answers is searched for a video all the same, and that video is put down to the post
      * [page] shows, unless that post's videos are already known for certain.
      */
-    @Synchronized fun take(body: String, page: String = "") {
-        val found = xPostsIn(body).ifEmpty {
-            val id = xPostRef(page)?.id?.takeIf { it !in posts } ?: return
+    fun take(body: String, page: String = "", private: Boolean = false) {
+        val parsed = xPostsIn(body)
+        val fallback = if (parsed.isEmpty()) {
+            val id = xPostRef(page)?.id ?: return
+            if (synchronized(this) { id in store(private) }) return
             val video = xVideoInText(body) ?: return
-            listOf(XPost(id, xAuthorIn(page), "", listOf(video)))
+            XPost(id, xAuthorIn(page), "", listOf(video))
+        } else null
+        synchronized(this) {
+            val target = store(private)
+            if (parsed.isNotEmpty()) {
+                parsed.forEach { target[it.id] = it }
+                _version.value++
+            } else if (fallback != null && fallback.id !in target) {
+                target[fallback.id] = fallback
+                _version.value++
+            }
         }
-        if (found.isEmpty()) return
-        found.forEach { posts[it.id] = it }
-        _version.value++
     }
 
     /** The post the page at [url] shows, when it has a video and X has already sent it. */
-    @Synchronized fun postAt(url: String): XPost? = xPostRef(url)?.let { posts[it.id] }
+    fun postAt(url: String, private: Boolean = false): XPost? = synchronized(this) {
+        xPostRef(url)?.let { store(private)[it.id] }
+    }
+
+    /** Forgets everything seen in private tabs. */
+    fun clearPrivate() = synchronized(this) {
+        if (privatePosts.isEmpty()) return@synchronized
+        privatePosts.clear()
+        _version.value++
+    }
+
+    /** Forgets every cached post across normal and private tabs. */
+    fun clear() = synchronized(this) {
+        if (normalPosts.isEmpty() && privatePosts.isEmpty()) return@synchronized
+        normalPosts.clear()
+        privatePosts.clear()
+        _version.value++
+    }
 }
+
+private val SAFE_FILE_PART = Regex("[^A-Za-z0-9_-]")
 
 /** The file name a post's video is saved under: who posted it and the post's number, so two never collide. */
 fun xFileName(post: XPost, index: Int, count: Int): String {
-    val who = post.author?.takeIf { it.isNotBlank() } ?: "x"
+    val who = post.author?.replace(SAFE_FILE_PART, "")?.takeIf { it.isNotEmpty() } ?: "x"
+    val id = post.id.replace(SAFE_FILE_PART, "").ifEmpty { "video" }
     val part = if (count > 1) "-${index + 1}" else ""
-    return "$who-${post.id}$part.mp4"
+    return "$who-$id$part.mp4"
 }
 
 /** How a quality reads in the list: "720p", or the bitrate when the address gives no size. */

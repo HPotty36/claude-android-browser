@@ -32,6 +32,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.saveable.rememberSaveableStateHolder
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import dev.agentbrowser.bookmarks.BookmarksScreen
@@ -71,6 +72,7 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import dev.agentbrowser.site.androidGranted
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
@@ -104,12 +106,21 @@ class MainActivity : ComponentActivity() {
     private val requestAndroid: suspend (Array<String>) -> Boolean = { wanted ->
         androidAsking.withLock {
             withContext(Dispatchers.Main) {
+                if (isFinishing || isDestroyed) return@withContext false
                 val missing = wanted.filter { checkSelfPermission(it) != PackageManager.PERMISSION_GRANTED }
                 if (missing.isEmpty()) return@withContext true
                 val answer = CompletableDeferred<Map<String, Boolean>>()
                 androidAnswer = answer
-                askAndroid.launch(missing.toTypedArray())
-                val results = answer.await()
+                val launched = runCatching { askAndroid.launch(missing.toTypedArray()) }.isSuccess
+                if (!launched) {
+                    if (androidAnswer === answer) androidAnswer = null
+                    return@withContext false
+                }
+                val results = try {
+                    answer.await()
+                } finally {
+                    if (androidAnswer === answer) androidAnswer = null
+                }
                 val granted = androidGranted(results) || missing.size < wanted.size
                 // A page may ask over and over; the user is told once in a while, not each time.
                 val now = SystemClock.elapsedRealtime()
@@ -146,6 +157,18 @@ class MainActivity : ComponentActivity() {
             LaunchedEffect(links) { if (links > 0) screen = "browser" }
             val asked by downloadsAsked.collectAsState()
             LaunchedEffect(asked) { if (asked > 0) screen = "downloads" }
+            // Launch pending self-update confirmation only while resumed in foreground so Android BAL never drops it.
+            val lifecycleOwner = androidx.lifecycle.compose.LocalLifecycleOwner.current
+            LaunchedEffect(lifecycleOwner) {
+                lifecycleOwner.lifecycle.repeatOnLifecycle(androidx.lifecycle.Lifecycle.State.RESUMED) {
+                    dev.agentbrowser.update.UpdateConfirmations.pending.collect { pending ->
+                        if (pending == null) return@collect
+                        val confirm = dev.agentbrowser.update.UpdateConfirmations.consume() ?: return@collect
+                        val shown = runCatching { startActivity(confirm) }.isSuccess
+                        if (!shown) app.updater.installFailed()
+                    }
+                }
+            }
             // A download says so as it starts and ends, wherever in the app the user is by then.
             val context = LocalContext.current
             val notify = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
@@ -193,7 +216,9 @@ class MainActivity : ComponentActivity() {
                             .windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Top + WindowInsetsSides.Horizontal))
                             .windowInsetsPadding(WindowInsets.ime)
                     }
+                    val screenState = rememberSaveableStateHolder()
                     Box(insets) {
+                        screenState.SaveableStateProvider(screen) {
                         when (screen) {
                             "settings" -> {
                                 BackHandler { screen = "browser" }
@@ -203,6 +228,9 @@ class MainActivity : ComponentActivity() {
                                     onClearBrowsingData = { done ->
                                         app.scope.launch { app.history.clear() }
                                         app.uploads.clear()
+                                        app.xVideos.clear()
+                                        app.sitePermissions.clearAll()
+                                        app.clearChats()
                                         app.browser.clearBrowsingData(done)
                                     },
                                 ) { snackbar ->
@@ -244,6 +272,7 @@ class MainActivity : ComponentActivity() {
                                 )
                             }
                             else -> {
+                                val shownTab by app.browser.current.collectAsState()
                                 val url by app.browser.url.collectAsState()
                                 val title by app.browser.title.collectAsState()
                                 val bookmarks by app.bookmarks.all.collectAsState()
@@ -251,11 +280,14 @@ class MainActivity : ComponentActivity() {
                                 val saved = bookmarks.any { it.url == url }
                                 val updateState by app.updater.state.collectAsState()
                                 var bookmarkDialog by remember { mutableStateOf(false) }
+                                val shortcuts = remember(bookmarks) {
+                                    bookmarks.filter { it.pinned }.sortedBy { it.pinnedAt }.map { Shortcut(it.id, it.title, it.url) }
+                                }
                                 BrowserScreen(
                                     controller = app.browser,
-                                    chat = app.chat,
+                                    chat = app.chatFor(shownTab.private),
                                     loginPrompts = app.loginPrompts,
-                                    shortcuts = bookmarks.filter { it.pinned }.sortedBy { it.pinnedAt }.map { Shortcut(it.id, it.title, it.url) },
+                                    shortcuts = shortcuts,
                                     shortcutIcon = app.siteIcons::icon,
                                     onUnpin = { id -> scope.launch { app.bookmarks.setPinned(id, false) } },
                                     searchUrl = searchEngine.queryUrl,
@@ -273,15 +305,17 @@ class MainActivity : ComponentActivity() {
                                     onDownloads = { screen = "downloads" },
                                     onHistory = { screen = "history" },
                                     suggestionsFor = { typed ->
-                                        val marks = bookmarks.map { it.title to it.url }
-                                        addressSuggestions(typed, marks, app.history.search(historyQuery(typed), 50))
+                                        val query = historyQuery(typed)
+                                        if (query.isEmpty()) emptyList() else {
+                                            val marks = bookmarks.map { it.title to it.url }
+                                            addressSuggestions(typed, marks, app.history.search(query, 50))
+                                        }
                                     },
                                 )
                                 // What a page asks the user (an alert, a list, a file; the camera, the location), one at
                                 // a time and only for the tab on screen: a tab in the background waits until it is shown.
                                 val siteAsks by app.sitePermissions.asks.collectAsState()
                                 val pagePrompts by app.pagePrompts.prompts.collectAsState()
-                                val shownTab by app.browser.current.collectAsState()
                                 val pagePrompt = pagePrompts.firstOrNull { it.session === shownTab.session }
                                 if (pagePrompt != null) {
                                     PagePromptDialog(pagePrompt)
@@ -294,7 +328,7 @@ class MainActivity : ComponentActivity() {
                                     BookmarkDialog(
                                         title = if (existing == null) strings.addBookmark else strings.editBookmark,
                                         initialName = existing?.title ?: title.ifBlank { url },
-                                        initialFolder = existing?.folder ?: lastFolder,
+                                        initialFolder = existing?.folder ?: lastFolder.takeIf { it in folders }.orEmpty(),
                                         initialPinned = existing?.pinned ?: false,
                                         folders = folders,
                                         onCreateFolder = app.bookmarks::createFolder,
@@ -316,6 +350,7 @@ class MainActivity : ComponentActivity() {
                                     )
                                 }
                             }
+                        }
                         }
                     }
                 }

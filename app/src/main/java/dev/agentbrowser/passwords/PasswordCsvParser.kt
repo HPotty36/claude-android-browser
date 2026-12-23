@@ -34,15 +34,18 @@ fun parsePasswordCsv(csv: String): CsvParseResult {
     return CsvParseResult(logins, skipped)
 }
 
-/** scheme://host[:port] of an http(s) URL, or null for anything else. */
-fun originOf(url: String): String? = try {
-    val uri = URI(url.trim())
-    val scheme = uri.scheme?.lowercase()
-    val host = uri.host
-    if ((scheme != "http" && scheme != "https") || host.isNullOrEmpty()) null
-    else "$scheme://${host.lowercase()}" + if (uri.port >= 0) ":${uri.port}" else ""
-} catch (e: Exception) {
-    null
+private val HTTP_ORIGIN = Regex("""^(https?)://(?:[^/?#]*@)?(\[[^\]]+]|[^/?#:@]+)(?::(\d+))?""", RegexOption.IGNORE_CASE)
+
+/** scheme://host[:port] of an http(s) URL (omitting default ports 80/443), or null for anything else. */
+fun originOf(url: String): String? {
+    val match = HTTP_ORIGIN.find(url.trim()) ?: return null
+    val scheme = match.groupValues[1].lowercase()
+    val host = match.groupValues[2].lowercase()
+    if (host.isEmpty()) return null
+    val port = match.groupValues[3].takeIf {
+        it.isNotEmpty() && !((scheme == "http" && it == "80") || (scheme == "https" && it == "443"))
+    }
+    return "$scheme://$host" + if (port != null) ":$port" else ""
 }
 
 /** RFC 4180: quoted fields may hold commas, line breaks and doubled quotes. */
@@ -64,7 +67,7 @@ private fun parseCsvRows(text: String): List<List<String>> {
             quoted && c == '"' && text.getOrNull(i + 1) == '"' -> { field.append('"'); i++ }
             quoted && c == '"' -> quoted = false
             quoted -> field.append(c)
-            c == '"' -> quoted = true
+            c == '"' && field.isEmpty() -> quoted = true
             c == ',' -> { row += field.toString(); field.clear() }
             c == '\r' -> { if (text.getOrNull(i + 1) == '\n') i++; endRow() }
             c == '\n' -> endRow()

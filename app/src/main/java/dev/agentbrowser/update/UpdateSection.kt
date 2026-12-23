@@ -83,8 +83,17 @@ fun UpdateSection(updater: Updater, installedVersion: String, scope: CoroutineSc
                 Text(s.downloadingUpdate((st.fraction * 100).toInt()), style = note, color = colors.onSurfaceVariant)
             }
             is UpdateState.Installing -> {
+                val context = androidx.compose.ui.platform.LocalContext.current
+                val pendingConfirm by UpdateConfirmations.pending.collectAsState()
                 found(st.release)
                 Text(s.installingUpdate, style = note, color = colors.onSurfaceVariant)
+                if (pendingConfirm != null) {
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedButton(onClick = {
+                        val confirm = UpdateConfirmations.consume() ?: return@OutlinedButton
+                        if (runCatching { context.startActivity(confirm) }.isFailure) updater.installFailed()
+                    }) { Text(s.retry) }
+                }
             }
             is UpdateState.Failed -> {
                 Text(s.updateFailed, style = note, color = colors.error)

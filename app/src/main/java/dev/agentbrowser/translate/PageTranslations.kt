@@ -39,7 +39,8 @@ class PageTranslations(
 ) {
     /** A page finished loading. Translates it if it is in a language the user is not expected to read. */
     fun onPageLoaded(tab: Tab) {
-        if (!automatic() || !hasKey() || tab.translation.value != TranslationState.Off) return
+        // Private tabs never send page text out automatically; the user can still translate manually.
+        if (tab.private || !automatic() || !hasKey() || tab.translation.value != TranslationState.Off) return
         start(tab) {
             val page = tab.driver.pageLanguage()
             // A sign-in page is left alone: nothing on it is sent anywhere unless the user asks.
@@ -60,8 +61,10 @@ class PageTranslations(
      * translated. The job ends with the page: a new page, the original shown again, or the tab closed.
      */
     private fun start(tab: Tab, wanted: suspend () -> Boolean) {
-        tab.translationJob?.cancel()
+        val previous = tab.translationJob
+        previous?.cancel()
         tab.translationJob = scope.launch {
+            previous?.join()
             if (!wanted()) return@launch
             val changes = Channel<Unit>(Channel.CONFLATED)
             // Listening starts before the page is read, so text drawn while the first requests are out is not missed.
@@ -76,8 +79,11 @@ class PageTranslations(
     }
 
     fun showOriginal(tab: Tab) {
-        tab.translationJob?.cancel()
+        val previous = tab.translationJob
+        previous?.cancel()
+        tab.setTranslation(TranslationState.Off)
         tab.translationJob = scope.launch {
+            previous?.join()
             tab.driver.restore()
             tab.setTranslation(TranslationState.Off)
         }

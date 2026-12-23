@@ -137,4 +137,24 @@ class SitePermissionsTest {
         answers.userMovedOn()
         assertEquals(TabAnswers.Said.Nothing, answers.about("a", setOf(SiteAccess.CAMERA)))
     }
+
+    @Test fun defaultPortsAreStrippedFromOrigins() {
+        assertEquals("https://a.example", originOf("https://a.example:443/path"))
+        assertEquals("http://a.example", originOf("http://a.example:80/path"))
+        assertEquals("https://a.example:80", originOf("https://a.example:80/path"))
+        assertEquals("http://a.example:443", originOf("http://a.example:443/path"))
+    }
+
+    @Test fun blockingRevokesPreviousAllowAndClearForgetsEverything() {
+        val answers = TabAnswers()
+        answers.allow("a", setOf(SiteAccess.CAMERA))
+        answers.block("a", setOf(SiteAccess.CAMERA))
+        assertEquals(TabAnswers.Said.Blocked, answers.about("a", setOf(SiteAccess.CAMERA)))
+        answers.userMovedOn()
+        assertEquals(TabAnswers.Said.Nothing, answers.about("a", setOf(SiteAccess.CAMERA)))
+
+        answers.allow("a", setOf(SiteAccess.LOCATION))
+        answers.clear()
+        assertEquals(TabAnswers.Said.Nothing, answers.about("a", setOf(SiteAccess.LOCATION)))
+    }
 }

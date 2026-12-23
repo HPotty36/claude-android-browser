@@ -14,10 +14,10 @@ fun childPath(parent: String, name: String): String = if (parent.isEmpty()) name
 /** Whether [path] is [folder] or somewhere inside it. Everything is inside the top level. */
 fun isWithin(path: String, folder: String): Boolean = folder.isEmpty() || path == folder || path.startsWith("$folder/")
 
-/** [path] and every folder it is in, outermost first. */
+/** [path] and every folder it is in, outermost first. Blank segments are dropped. */
 fun ancestorsOf(path: String): List<String> {
-    if (path.isEmpty()) return emptyList()
-    val names = path.split('/')
+    val names = path.split('/').filter { it.isNotEmpty() }
+    if (names.isEmpty()) return emptyList()
     return names.indices.map { names.subList(0, it + 1).joinToString("/") }
 }
 
@@ -31,3 +31,21 @@ fun movedPath(path: String, from: String, to: String): String =
 
 /** A name the user typed, ready to be a folder: trimmed, with "/" made a look-alike so it stays one name. */
 fun cleanFolderName(name: String): String? = name.trim().replace('/', '∕').takeIf { it.isNotEmpty() }
+
+/** Cleans a "/" separated folder path, dropping empty segments and capping its length. */
+fun cleanFolderPath(path: String, maxLength: Int = 500): String {
+    if (path.isBlank()) return ""
+    val kept = mutableListOf<String>()
+    var length = 0
+    for (raw in path.split('/')) {
+        val part = raw.trim().takeIf { it.isNotEmpty() } ?: continue
+        val added = part.length + if (kept.isEmpty()) 0 else 1
+        if (length + added > maxLength) {
+            if (kept.isEmpty()) kept += part.take(maxLength)
+            break
+        }
+        kept += part
+        length += added
+    }
+    return kept.joinToString("/")
+}

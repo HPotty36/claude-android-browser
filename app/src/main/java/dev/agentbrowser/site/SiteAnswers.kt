@@ -39,13 +39,25 @@ class TabAnswers {
     }
 
     fun allow(key: String, wants: Set<SiteAccess>) {
-        wants.forEach { allowed += key to it }
+        wants.forEach {
+            blocked -= key to it
+            allowed += key to it
+        }
     }
 
     fun block(key: String, wants: Set<SiteAccess>) {
-        wants.forEach { blocked += key to it }
+        wants.forEach {
+            allowed -= key to it
+            blocked += key to it
+        }
     }
 
     /** The user reloaded, went back or opened another page: a blocked site may ask once more. */
     fun userMovedOn() = blocked.clear()
+
+    /** Forgets every answer kept for this tab. */
+    fun clear() {
+        allowed.clear()
+        blocked.clear()
+    }
 }

@@ -163,6 +163,10 @@ sealed class PagePrompt(
             }
         }
 
+        internal var launched: Boolean = false
+        internal var pendingCapture: UploadFiles.Capture? = null
+        internal var waitingFor: FileSource? = null
+
         /** Where the camera app is to put a photo or a video for the page. */
         fun newCapture(video: Boolean): UploadFiles.Capture = uploads.newCapture(session, video)
 
@@ -262,12 +266,17 @@ class PagePromptDelegate(private val logins: LoginPromptDelegate, private val up
         tabs.remove(session)
     }
 
-    private fun show(prompt: PagePrompt, base: BasePrompt, onAnswered: () -> Unit = {}) {
-        onAsking(prompt.session, true)
+    private fun show(
+        prompt: PagePrompt,
+        base: BasePrompt,
+        blocksPage: Boolean = true,
+        onAnswered: () -> Unit = {},
+    ) {
+        if (blocksPage) onAsking(prompt.session, true)
         prompt.done = { finished ->
             onAnswered()
             _prompts.update { list -> list.filter { it !== finished } }
-            onAsking(finished.session, false)
+            if (blocksPage) onAsking(finished.session, false)
         }
         base.delegate = object : PromptDelegate.PromptInstanceDelegate {
             override fun onPromptDismiss(dismissed: BasePrompt) = prompt.withdrawn()
@@ -275,9 +284,13 @@ class PagePromptDelegate(private val logins: LoginPromptDelegate, private val up
         _prompts.update { it + prompt }
     }
 
-    private inline fun ask(base: BasePrompt, make: (GeckoResult<PromptResponse>) -> PagePrompt): GeckoResult<PromptResponse> {
+    private inline fun ask(
+        base: BasePrompt,
+        blocksPage: Boolean = true,
+        make: (GeckoResult<PromptResponse>) -> PagePrompt,
+    ): GeckoResult<PromptResponse> {
         val result = GeckoResult<PromptResponse>()
-        show(make(result), base)
+        show(make(result), base, blocksPage = blocksPage)
         return result
     }
 
@@ -316,7 +329,16 @@ class PagePromptDelegate(private val logins: LoginPromptDelegate, private val up
     override fun onAuthPrompt(session: GeckoSession, prompt: PromptDelegate.AuthPrompt): GeckoResult<PromptResponse> {
         val options = prompt.authOptions
         val flags = options.flags
-        val where = options.uri?.let(::siteOf) ?: hostIn(session)
+        // Block cross-origin subresource auth prompts (e.g. embedded <img src=".../401"> phishing).
+        if ((flags and PromptDelegate.AuthPrompt.AuthOptions.Flags.CROSS_ORIGIN_SUB_RESOURCE) != 0) {
+            return GeckoResult.fromValue(prompt.dismiss())
+        }
+        val uri = options.uri
+        val where = when {
+            uri != null && uri.startsWith("http://", ignoreCase = true) -> "http://${siteOf(uri)}"
+            uri != null -> siteOf(uri)
+            else -> hostIn(session)
+        }
         return ask(prompt) {
             PagePrompt.SignIn(
                 session, where, prompt.message.orEmpty(),
@@ -389,7 +411,7 @@ class PagePromptDelegate(private val logins: LoginPromptDelegate, private val up
         if (origin in tab.popupsBlocked || _prompts.value.any { it is PagePrompt.Popup && it.session === session }) {
             return GeckoResult.fromValue(prompt.confirm(AllowOrDeny.DENY))
         }
-        return ask(prompt) { result ->
+        return ask(prompt, blocksPage = false) { result ->
             PagePrompt.Popup(session, hostIn(session), prompt.targetUri, prompt, result).apply {
                 blocker = { tab.popupsBlocked += origin }
             }

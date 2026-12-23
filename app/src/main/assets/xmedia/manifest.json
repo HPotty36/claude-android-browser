@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "X video finder",
-  "version": "1.3",
+  "version": "1.4",
   "browser_specific_settings": { "gecko": { "id": "xmedia@agentbrowser" } },
   "background": { "scripts": ["background.js"] },
   "permissions": [

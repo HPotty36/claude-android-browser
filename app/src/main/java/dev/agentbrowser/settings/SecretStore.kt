@@ -16,16 +16,26 @@ private const val TAG_BITS = 128
 
 /** Encrypts small secrets with an AES-256-GCM key that never leaves the Android Keystore. */
 class SecretStore(private val alias: String = "agentbrowser_main") {
+    @Volatile
+    private var cachedKey: SecretKey? = null
 
     private fun key(): SecretKey {
-        val store = KeyStore.getInstance(KEYSTORE).apply { load(null) }
-        (store.getKey(alias, null) as? SecretKey)?.let { return it }
-        val spec = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-            .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-            .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-            .setKeySize(256)
-            .build()
-        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE).apply { init(spec) }.generateKey()
+        cachedKey?.let { return it }
+        return synchronized(this) {
+            cachedKey?.let { return it }
+            val store = KeyStore.getInstance(KEYSTORE).apply { load(null) }
+            val existing = store.getKey(alias, null) as? SecretKey
+            val resolved = existing ?: run {
+                val spec = KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setKeySize(256)
+                    .build()
+                KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, KEYSTORE).apply { init(spec) }.generateKey()
+            }
+            cachedKey = resolved
+            resolved
+        }
     }
 
     /** Base64 of a fresh IV followed by the ciphertext. */

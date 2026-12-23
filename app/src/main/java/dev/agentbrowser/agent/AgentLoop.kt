@@ -9,6 +9,8 @@ import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.booleanOrNull
@@ -46,18 +48,26 @@ class AgentLoop(
     private val _events = MutableSharedFlow<AgentEvent>(extraBufferCapacity = 64)
     val events: SharedFlow<AgentEvent> = _events
 
+    private val runMutex = Mutex()
     private val history = mutableListOf<Message>()
     private var pendingConfirm: CompletableDeferred<Boolean>? = null
+    private var lastPageUrl: String? = null
+    @Volatile private var generation = 0L
 
     fun confirm(approved: Boolean) {
         pendingConfirm?.complete(approved)
     }
 
     fun reset() {
+        generation++
+        pendingConfirm?.cancel()
+        pendingConfirm = null
         history.clear()
+        lastPageUrl = null
     }
 
-    suspend fun run(userText: String) {
+    suspend fun run(userText: String) = runMutex.withLock {
+        val gen = generation
         val sizeBefore = history.size
         val lastBefore = history.lastOrNull()
         appendUser(listOf(Block.Text(userText)))
@@ -67,6 +77,7 @@ class AgentLoop(
         try {
             while (true) {
                 val reply = client.send(systemPrompt(strings().replyLanguage), history.toList(), TOOLS)
+                if (generation != gen) return@withLock
                 if (reply.content.isNotEmpty()) history += Message("assistant", reply.content)
                 reply.content.filterIsInstance<Block.Text>().filter { it.text.isNotBlank() }
                     .forEach { _events.emit(AgentEvent.AssistantText(it.text)) }
@@ -74,7 +85,7 @@ class AgentLoop(
                 pendingUses = reply.content.filterIsInstance<Block.ToolUse>()
                 if (pendingUses.isEmpty()) {
                     _events.emit(AgentEvent.Done)
-                    return
+                    return@withLock
                 }
                 pendingResults.clear()
                 for (use in pendingUses) {
@@ -85,26 +96,32 @@ class AgentLoop(
                     executed++
                     pendingResults += execute(use)
                 }
+                if (generation != gen) return@withLock
                 history += Message("user", pendingResults.toList())
                 pendingUses = emptyList()
                 if (executed >= maxSteps) {
                     _events.emit(AgentEvent.StepLimit)
-                    return
+                    return@withLock
                 }
             }
         } catch (e: CancellationException) {
-            closeOpenTurn(pendingUses, pendingResults, sizeBefore, lastBefore)
+            if (generation == gen) closeOpenTurn(pendingUses, pendingResults, sizeBefore, lastBefore)
             throw e
         } catch (e: ClaudeError) {
-            closeOpenTurn(pendingUses, pendingResults, sizeBefore, lastBefore)
+            if (generation == gen) closeOpenTurn(pendingUses, pendingResults, sizeBefore, lastBefore)
             val message = when (e) {
                 is ClaudeError.Auth -> strings().checkApiKey
                 is ClaudeError.Network -> strings().connectionLost
                 is ClaudeError.Api -> e.message.orEmpty()
             }
-            _events.emit(AgentEvent.Failed(message, isAuth = e is ClaudeError.Auth))
+            if (generation == gen) _events.emit(AgentEvent.Failed(message, isAuth = e is ClaudeError.Auth))
+        } catch (e: Exception) {
+            if (generation == gen) {
+                closeOpenTurn(pendingUses, pendingResults, sizeBefore, lastBefore)
+                _events.emit(AgentEvent.Failed(e.message ?: strings().connectionLost, isAuth = false))
+            }
         } finally {
-            pendingConfirm = null
+            if (generation == gen) pendingConfirm = null
             withContext(NonCancellable) { runCatching { driver.highlight(null) } }
         }
     }
@@ -161,19 +178,20 @@ class AgentLoop(
             "read_page" -> {
                 _events.emit(AgentEvent.Action(strings().actionReadPage))
                 val page = driver.snapshot()
-                ok(use, "URL: ${page.url}\nTitle: ${page.title}\n${page.text}")
+                lastPageUrl = page.url.takeIf { it.isNotBlank() }
+                ok(use, "URL: ${page.url}\nTitle: ${page.title}\n<<<UNTRUSTED_PAGE_CONTENT>>>\n${page.text}\n<<<END_UNTRUSTED_PAGE_CONTENT>>>")
             }
-            "click" -> onElement(use) { ref, label ->
-                act(use, ref, label, strings().actionClick(label)) { driver.click(ref) }
+            "click" -> onElement(use) { ref, label, riskText ->
+                act(use, ref, riskText, strings().actionClick(label)) { driver.click(ref) }
             }
-            "type" -> onElement(use) { ref, label ->
+            "type" -> onElement(use) { ref, label, riskText ->
                 val text = use.input.string("text") ?: return@onElement error(use, "text is required.")
                 if (driver.elementKind(ref) == "password") {
                     return@onElement error(use, "Passwords must be typed by the user themselves.")
                 }
                 val submit = use.input.bool("submit")
                 val description = strings().actionType(label, text, submit)
-                act(use, ref, label, description) { driver.type(ref, text, submit) }
+                act(use, ref, riskText, description) { driver.type(ref, text, submit) }
             }
             "scroll" -> {
                 val direction = if (use.input.string("direction") == "up") "up" else "down"
@@ -182,7 +200,12 @@ class AgentLoop(
             }
             "navigate" -> {
                 val target = use.input.string("target") ?: return error(use, "target is required.")
-                _events.emit(AgentEvent.Action(strings().actionNavigate(target)))
+                val description = strings().actionNavigate(target)
+                val current = driver.currentUrl() ?: lastPageUrl
+                if (needsConfirmation(use.name, use.input, target, currentUrl = current)) {
+                    if (!askUser(description)) return error(use, "The user declined. The action was not run.")
+                }
+                _events.emit(AgentEvent.Action(description))
                 result(use, driver.navigate(target))
             }
             "screenshot" -> {
@@ -212,28 +235,41 @@ class AgentLoop(
 
     private suspend fun onElement(
         use: Block.ToolUse,
-        block: suspend (ref: Int, label: String) -> Block.ToolResult,
+        block: suspend (ref: Int, label: String, riskText: String) -> Block.ToolResult,
     ): Block.ToolResult {
         val ref = use.input.int("ref") ?: return error(use, "ref is required.")
-        return block(ref, driver.elementLabel(ref)?.takeIf { it.isNotBlank() } ?: strings().unnamedElement(ref))
+        val rawLabel = driver.elementLabel(ref)?.takeIf { it.isNotBlank() }
+        val visibleText = driver.elementVisibleText(ref)?.takeIf { it.isNotBlank() }
+        // If aria-label hides different visible text on a button/link, surface both so ConfirmBar cannot be spoofed.
+        val shownLabel = when {
+            rawLabel == null -> visibleText ?: strings().unnamedElement(ref)
+            visibleText != null && !rawLabel.contains(visibleText, ignoreCase = true) -> "$rawLabel ($visibleText)"
+            else -> rawLabel
+        }
+        val riskText = listOfNotNull(rawLabel, visibleText, driver.elementRiskText(ref)).joinToString(" ")
+        return block(ref, shownLabel, riskText)
+    }
+
+    private suspend fun askUser(description: String): Boolean {
+        val answer = CompletableDeferred<Boolean>()
+        pendingConfirm = answer
+        _events.emit(AgentEvent.ConfirmRequest(description))
+        val approved = answer.await()
+        pendingConfirm = null
+        return approved
     }
 
     /** Asks the user first when the action needs it, then highlights the element and runs [action]. */
     private suspend fun act(
         use: Block.ToolUse,
         ref: Int,
-        label: String,
+        riskText: String,
         description: String,
         action: suspend () -> ActionResult,
     ): Block.ToolResult {
-        if (needsConfirmation(use.name, use.input, label)) {
-            val answer = CompletableDeferred<Boolean>()
-            pendingConfirm = answer
+        if (needsConfirmation(use.name, use.input, riskText)) {
             driver.highlight(ref)
-            _events.emit(AgentEvent.ConfirmRequest(description))
-            val approved = answer.await()
-            pendingConfirm = null
-            if (!approved) return error(use, "The user declined. The action was not run.")
+            if (!askUser(description)) return error(use, "The user declined. The action was not run.")
         }
         driver.highlight(ref)
         _events.emit(AgentEvent.Action(description))
