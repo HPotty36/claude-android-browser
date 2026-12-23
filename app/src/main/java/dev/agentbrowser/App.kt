@@ -14,6 +14,7 @@ import dev.agentbrowser.agent.HttpClaudeClient
 import dev.agentbrowser.browser.BrowserController
 import dev.agentbrowser.bookmarks.BookmarkRepository
 import dev.agentbrowser.chat.ChatViewModel
+import dev.agentbrowser.chat.Chats
 import dev.agentbrowser.data.AppDatabase
 import dev.agentbrowser.passwords.GeckoLoginStorage
 import dev.agentbrowser.passwords.LoginPromptDelegate
@@ -92,7 +93,7 @@ class App : Application() {
                 uploads.drop(tab.session)
                 if (tab.private && controller.tabs.value.none { it !== tab && it.private }) {
                     xVideos.clearPrivate()
-                    if (privateChatLazy.isInitialized()) privateChatLazy.value.newChat()
+                    chats.forgetPrivate()
                 }
             }
             controller.historyDelegate = BrowsingHistory(history, scope)
@@ -121,6 +122,7 @@ class App : Application() {
                     )
                 }
             }
+            scope.launch { controller.current.collect { chats.movedTo(it.private) } }
             scope.launch { settings.adBlock.collect(controller::setAdBlock) }
             scope.launch { settings.encryptedDns.collect(controller::setEncryptedDns) }
             scope.launch { settings.privacy.collect(controller::setPrivacy) }
@@ -178,24 +180,12 @@ class App : Application() {
         )
     }
 
-    private fun newChatModel(): ChatViewModel {
+    val chats = Chats { private ->
         val client = HttpClaudeClient(settings::apiKeyBlocking, settings::modelBlocking)
-        val loop = AgentLoop(client, browser.pageDriver, videoSaver = ::saveCurrentVideo, strings = settings::strings)
-        return ChatViewModel(loop, scope, settings::strings)
+        val loop = AgentLoop(client, browser.pageDriverFor(private), videoSaver = ::saveCurrentVideo, strings = settings::strings)
+        ChatViewModel(loop, scope, settings::strings)
     }
 
-    private val normalChatLazy = lazy { newChatModel() }
-    private val privateChatLazy = lazy { newChatModel() }
-
-    /** Separate chat sessions for normal and private tabs so private page data never leaks across. */
-    fun chatFor(private: Boolean): ChatViewModel = if (private) privateChatLazy.value else normalChatLazy.value
-
-    /** The chat session for whichever tab is active now. */
-    val chat: ChatViewModel get() = chatFor(browser.current.value.private)
-
-    /** Wipes every initialized chat session, used when clearing browsing data. */
-    fun clearChats() {
-        if (normalChatLazy.isInitialized()) normalChatLazy.value.newChat()
-        if (privateChatLazy.isInitialized()) privateChatLazy.value.newChat()
-    }
+    /** The conversation that goes with the tab on screen. */
+    val chat: ChatViewModel get() = chats.of(browser.current.value.private)
 }

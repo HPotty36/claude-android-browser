@@ -309,7 +309,8 @@ class PagePromptsDeviceTest {
         val url = server.url("/auth").toString()
         instrumentation.runOnMainSync { controller.load(url) }
         val box = asked<PagePrompt.SignIn>()
-        assertEquals(server.hostName, box.site)
+        // Over plain HTTP the password can be read on the way, so the question says so.
+        assertEquals("http://${server.hostName}", box.site)
         assertTrue(box.needsUsername)
         box.submit("u", "p")
         assertEquals("signed in", said("signed"))

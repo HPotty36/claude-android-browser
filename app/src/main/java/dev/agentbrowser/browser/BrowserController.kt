@@ -253,6 +253,13 @@ class BrowserController(
 
     val pageDriver: PageDriver = CurrentTabDriver { _current.value.driver }
 
+    /** Acts on the tab on screen while it is a [private] one, or a normal one; a tab of the other kind stays out of reach. */
+    fun pageDriverFor(private: Boolean): PageDriver = CurrentTabDriver {
+        val tab = _current.value
+        check(tab.private == private) { "The user has moved to another tab, which this conversation cannot see." }
+        tab.driver
+    }
+
     init {
         runtime.webExtensionController
             .ensureBuiltIn("resource://android/assets/agent/", "agent@agentbrowser")

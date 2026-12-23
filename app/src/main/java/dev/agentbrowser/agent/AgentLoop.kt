@@ -7,8 +7,10 @@ import dev.agentbrowser.ui.Strings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
-import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.filter
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
@@ -45,14 +47,18 @@ class AgentLoop(
     /** The language of what the user sees: action descriptions and failure notices. */
     private val strings: () -> Strings = { En },
 ) {
-    private val _events = MutableSharedFlow<AgentEvent>(extraBufferCapacity = 64)
-    val events: SharedFlow<AgentEvent> = _events
+    /** What happened, with the [generation] it happened in. */
+    private val _events = MutableSharedFlow<Pair<Long, AgentEvent>>(extraBufferCapacity = 64)
+    /** What happened in the conversation so far. What a conversation left unread when it was [reset] is dropped. */
+    val events: Flow<AgentEvent> = _events.filter { (said, _) -> said == generation }.map { (_, event) -> event }
 
     private val runMutex = Mutex()
     private val history = mutableListOf<Message>()
     private var pendingConfirm: CompletableDeferred<Boolean>? = null
     private var lastPageUrl: String? = null
     @Volatile private var generation = 0L
+
+    private suspend fun emit(event: AgentEvent) = _events.emit(generation to event)
 
     fun confirm(approved: Boolean) {
         pendingConfirm?.complete(approved)
@@ -80,11 +86,11 @@ class AgentLoop(
                 if (generation != gen) return@withLock
                 if (reply.content.isNotEmpty()) history += Message("assistant", reply.content)
                 reply.content.filterIsInstance<Block.Text>().filter { it.text.isNotBlank() }
-                    .forEach { _events.emit(AgentEvent.AssistantText(it.text)) }
+                    .forEach { emit(AgentEvent.AssistantText(it.text)) }
 
                 pendingUses = reply.content.filterIsInstance<Block.ToolUse>()
                 if (pendingUses.isEmpty()) {
-                    _events.emit(AgentEvent.Done)
+                    emit(AgentEvent.Done)
                     return@withLock
                 }
                 pendingResults.clear()
@@ -100,7 +106,7 @@ class AgentLoop(
                 history += Message("user", pendingResults.toList())
                 pendingUses = emptyList()
                 if (executed >= maxSteps) {
-                    _events.emit(AgentEvent.StepLimit)
+                    emit(AgentEvent.StepLimit)
                     return@withLock
                 }
             }
@@ -114,11 +120,11 @@ class AgentLoop(
                 is ClaudeError.Network -> strings().connectionLost
                 is ClaudeError.Api -> e.message.orEmpty()
             }
-            if (generation == gen) _events.emit(AgentEvent.Failed(message, isAuth = e is ClaudeError.Auth))
+            if (generation == gen) emit(AgentEvent.Failed(message, isAuth = e is ClaudeError.Auth))
         } catch (e: Exception) {
             if (generation == gen) {
                 closeOpenTurn(pendingUses, pendingResults, sizeBefore, lastBefore)
-                _events.emit(AgentEvent.Failed(e.message ?: strings().connectionLost, isAuth = false))
+                emit(AgentEvent.Failed(e.message ?: strings().connectionLost, isAuth = false))
             }
         } finally {
             if (generation == gen) pendingConfirm = null
@@ -176,7 +182,7 @@ class AgentLoop(
     private suspend fun execute(use: Block.ToolUse): Block.ToolResult = try {
         when (use.name) {
             "read_page" -> {
-                _events.emit(AgentEvent.Action(strings().actionReadPage))
+                emit(AgentEvent.Action(strings().actionReadPage))
                 val page = driver.snapshot()
                 lastPageUrl = page.url.takeIf { it.isNotBlank() }
                 ok(use, "URL: ${page.url}\nTitle: ${page.title}\n<<<UNTRUSTED_PAGE_CONTENT>>>\n${page.text}\n<<<END_UNTRUSTED_PAGE_CONTENT>>>")
@@ -195,7 +201,7 @@ class AgentLoop(
             }
             "scroll" -> {
                 val direction = if (use.input.string("direction") == "up") "up" else "down"
-                _events.emit(AgentEvent.Action(if (direction == "up") strings().actionScrollUp else strings().actionScrollDown))
+                emit(AgentEvent.Action(if (direction == "up") strings().actionScrollUp else strings().actionScrollDown))
                 result(use, driver.scroll(direction))
             }
             "navigate" -> {
@@ -205,17 +211,17 @@ class AgentLoop(
                 if (needsConfirmation(use.name, use.input, target, currentUrl = current)) {
                     if (!askUser(description)) return error(use, "The user declined. The action was not run.")
                 }
-                _events.emit(AgentEvent.Action(description))
+                emit(AgentEvent.Action(description))
                 result(use, driver.navigate(target))
             }
             "screenshot" -> {
-                _events.emit(AgentEvent.Action(strings().actionScreenshot))
+                emit(AgentEvent.Action(strings().actionScreenshot))
                 val jpeg = driver.screenshot()
                 if (jpeg == null) ok(use, "A page showing a password field cannot be captured.")
                 else Block.ToolResult(use.id, listOf(Block.Image(jpeg)))
             }
             "save_video" -> {
-                _events.emit(AgentEvent.Action(strings().actionSaveVideo))
+                emit(AgentEvent.Action(strings().actionSaveVideo))
                 val saved = videoSaver?.save()
                 if (saved == null) {
                     error(use, "No video is known for this page. Open the post's own page on x.com, wait for it to load, then try again.")
@@ -253,7 +259,7 @@ class AgentLoop(
     private suspend fun askUser(description: String): Boolean {
         val answer = CompletableDeferred<Boolean>()
         pendingConfirm = answer
-        _events.emit(AgentEvent.ConfirmRequest(description))
+        emit(AgentEvent.ConfirmRequest(description))
         val approved = answer.await()
         pendingConfirm = null
         return approved
@@ -272,7 +278,7 @@ class AgentLoop(
             if (!askUser(description)) return error(use, "The user declined. The action was not run.")
         }
         driver.highlight(ref)
-        _events.emit(AgentEvent.Action(description))
+        emit(AgentEvent.Action(description))
         return result(use, action())
     }
 }

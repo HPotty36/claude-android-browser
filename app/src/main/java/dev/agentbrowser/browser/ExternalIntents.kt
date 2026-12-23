@@ -6,12 +6,13 @@ import android.net.Uri
 
 private fun isIntentLink(uri: String) = uri.trim().startsWith("intent:", ignoreCase = true)
 
-/**
- * The intent a link meant for an app asks for, or null when the link cannot be read. A page wrote the link, so
- * it may only reach what apps offer to browsers: it cannot pick a component inside an app.
- */
 private val BLOCKED_EXTERNAL_SCHEMES = setOf("content", "file", "android-app")
 
+/**
+ * The intent a link meant for an app asks for, or null when the link cannot be read. A page wrote the link, so
+ * it may only reach what apps offer to browsers: it cannot pick a component inside an app. The action is left as
+ * the link has it, as other browsers do: KakaoTalk's sign-in asks for one of its own.
+ */
 fun externalIntent(uri: String): Intent? = runCatching {
     val trimmed = uri.trim()
     val intent =
@@ -19,9 +20,6 @@ fun externalIntent(uri: String): Intent? = runCatching {
         else Intent(Intent.ACTION_VIEW, Uri.parse(trimmed))
     val dataScheme = intent.data?.scheme?.lowercase()
     if (dataScheme in BLOCKED_EXTERNAL_SCHEMES) return null
-    val action = intent.action
-    if (action != null && action != Intent.ACTION_VIEW) return null
-    intent.action = Intent.ACTION_VIEW
     intent.addCategory(Intent.CATEGORY_BROWSABLE)
     intent.component = null
     intent.selector = null

@@ -43,12 +43,13 @@ class ChatViewModel(
         _items.value = _items.value + item
     }
 
+    // The last words of a run arrive after it is over, so they are shown whether or not one is running.
     private fun onEvent(event: AgentEvent) {
-        if (!_running.value) return
         when (event) {
             is AgentEvent.AssistantText -> add(ChatItem.Assistant(event.text))
             is AgentEvent.Action -> add(ChatItem.Action(event.description))
-            is AgentEvent.ConfirmRequest -> _pendingConfirm.value = event.description
+            // A run that was stopped meanwhile no longer waits for the answer.
+            is AgentEvent.ConfirmRequest -> if (_running.value) _pendingConfirm.value = event.description
             is AgentEvent.Failed -> add(ChatItem.Notice(event.message, openSettings = event.isAuth))
             AgentEvent.StepLimit -> add(ChatItem.Notice(strings().stepLimitReached))
             AgentEvent.Done -> Unit
@@ -78,12 +79,17 @@ class ChatViewModel(
         current.start()
     }
 
-    fun stop() {
+    fun stop() = stop(strings().stopped)
+
+    /** The user went to a tab of the other kind, which has a conversation of its own. */
+    fun stopForTab() = stop(strings().stoppedForTab)
+
+    private fun stop(why: String) {
         if (!_running.value) return
         _running.value = false
         _pendingConfirm.value = null
         job?.cancel()
-        add(ChatItem.Notice(strings().stopped))
+        add(ChatItem.Notice(why))
     }
 
     fun answerConfirm(approved: Boolean) {

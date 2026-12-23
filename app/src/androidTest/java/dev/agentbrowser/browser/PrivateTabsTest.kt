@@ -88,6 +88,15 @@ class PrivateTabsTest {
         assertTrue(controller.pageDriver.snapshot().text.contains("hello"))
     }
 
+    // Each kind of tab has a conversation of its own, and neither may read or press anything in the other's tabs.
+    @Test fun thePrivateConversationCannotReachANormalTab() = runBlocking {
+        newTab(private = false)
+        open("/normal?t=${System.nanoTime()}")
+        assertTrue(controller.pageDriverFor(private = false).snapshot().text.contains("hello"))
+        val reached = runCatching { controller.pageDriverFor(private = true).snapshot() }
+        assertTrue(reached.exceptionOrNull() is IllegalStateException)
+    }
+
     // A window a private page opens is private too; otherwise the page could carry what it knows out of it.
     @Test fun aWindowOpenedFromAPrivateTabIsPrivate() = runBlocking {
         val tab = newTab(private = true)

@@ -230,7 +230,7 @@ class MainActivity : ComponentActivity() {
                                         app.uploads.clear()
                                         app.xVideos.clear()
                                         app.sitePermissions.clearAll()
-                                        app.clearChats()
+                                        app.chats.forgetAll()
                                         app.browser.clearBrowsingData(done)
                                     },
                                 ) { snackbar ->
@@ -285,7 +285,7 @@ class MainActivity : ComponentActivity() {
                                 }
                                 BrowserScreen(
                                     controller = app.browser,
-                                    chat = app.chatFor(shownTab.private),
+                                    chat = app.chats.of(shownTab.private),
                                     loginPrompts = app.loginPrompts,
                                     shortcuts = shortcuts,
                                     shortcutIcon = app.siteIcons::icon,

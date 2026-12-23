@@ -62,6 +62,7 @@ interface Strings {
     val connectionLost: String
     val stepLimitReached: String
     val stopped: String
+    val stoppedForTab: String
 
     // What Claude is doing, as shown in the chat
     val actionReadPage: String
@@ -343,6 +344,7 @@ object En : Strings {
     override val connectionLost = "Connection lost."
     override val stepLimitReached = "Stopped after the most actions one request allows."
     override val stopped = "Stopped."
+    override val stoppedForTab = "Stopped when you switched tabs. Normal and private tabs have separate chats."
 
     override val actionReadPage = "Read the page"
     override val actionScrollUp = "Scroll up"
@@ -382,7 +384,7 @@ object En : Strings {
 
     override val translation = "Translation"
     override val autoTranslate = "Translate pages by itself"
-    override val autoTranslateNote = "Text of pages that are in neither Korean nor English goes to the Anthropic API and comes back translated. It uses API credit. Sign-in pages are left alone."
+    override val autoTranslateNote = "Text of pages that are in neither Korean nor English goes to the Anthropic API and comes back translated. It uses API credit. Private tabs wait for ⋮ → Translate page, and sign-in pages are left alone."
     override val translateTo = "Translate into"
     override val translatePage = "Translate page"
     override val showOriginal = "Show original"
@@ -619,6 +621,7 @@ object Ko : Strings {
     override val connectionLost = "연결이 끊겼어요."
     override val stepLimitReached = "한 번에 할 수 있는 동작 수를 넘어 멈췄어요."
     override val stopped = "중지했어요."
+    override val stoppedForTab = "탭을 옮겨서 멈췄어요. 일반 탭과 비공개 탭은 대화가 따로예요."
 
     override val actionReadPage = "페이지 읽기"
     override val actionScrollUp = "위로 스크롤"
@@ -658,7 +661,7 @@ object Ko : Strings {
 
     override val translation = "번역"
     override val autoTranslate = "페이지 자동 번역"
-    override val autoTranslateNote = "한국어도 영어도 아닌 페이지의 글을 Anthropic API로 보내 번역합니다. API 사용료가 들고, 로그인 페이지는 건드리지 않습니다."
+    override val autoTranslateNote = "한국어도 영어도 아닌 페이지의 글을 Anthropic API로 보내 번역합니다. API 사용료가 듭니다. 비공개 탭에서는 ⋮ → 페이지 번역을 눌러야 번역하고, 로그인 페이지는 건드리지 않습니다."
     override val translateTo = "번역할 언어"
     override val translatePage = "페이지 번역"
     override val showOriginal = "원문 보기"

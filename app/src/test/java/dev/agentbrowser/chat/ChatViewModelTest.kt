@@ -9,8 +9,10 @@ import dev.agentbrowser.agent.text
 import dev.agentbrowser.agent.toolUse
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.UnconfinedTestDispatcher
+import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -128,6 +130,31 @@ class ChatViewModelTest {
         assertFalse(model.running.value)
         assertEquals(listOf(ChatItem.User("둘째 질문"), ChatItem.Assistant("새 답장")), model.items.value)
         assertEquals(1, client.calls[1].size)
+    }
+
+    // What the old chat had said but not yet shown must not turn up in the new one.
+    @Test fun aNewChatStartsWithoutWhatTheOldOneWasStillSaying() = runTest(StandardTestDispatcher()) {
+        lateinit var model: ChatViewModel
+        val client = FakeClaudeClient(
+            { toolUse("tu_1", "read_page", "{}") },
+            { model.newChat(); text("늦은 답장") },
+        )
+        model = model(client)
+        runCurrent()
+        model.send("읽어줘")
+        runCurrent()
+        assertEquals(2, client.calls.size)
+        assertEquals(emptyList<ChatItem>(), model.items.value)
+    }
+
+    // The last words of a run can arrive after the run itself is over.
+    @Test fun theLastAnswerIsShownEvenWhenTheRunEndsFirst() = runTest(StandardTestDispatcher()) {
+        val model = model(FakeClaudeClient({ text("안녕하세요") }))
+        runCurrent()
+        model.send("안녕")
+        runCurrent()
+        assertFalse(model.running.value)
+        assertEquals(listOf(ChatItem.User("안녕"), ChatItem.Assistant("안녕하세요")), model.items.value)
     }
 
     @Test fun stopThenSendImmediatelyKeepsNewRunActive() = runTest(UnconfinedTestDispatcher()) {

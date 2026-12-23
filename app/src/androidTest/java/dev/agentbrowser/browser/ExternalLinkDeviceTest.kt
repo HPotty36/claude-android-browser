@@ -76,6 +76,26 @@ class ExternalLinkDeviceTest {
         assertEquals("ispmobile://pay", intent.dataString)
     }
 
+    // KakaoTalk's sign-in asks for an action of its own, not for VIEW, and names no address at all.
+    @Test fun anAppMayBeAskedForAnActionOfItsOwn() {
+        val intent = externalIntent(
+            "intent:#Intent;action=com.kakao.talk.intent.action.CAPRI_LOGGED_IN_ACTIVITY;launchFlags=0x08880000;" +
+                "S.com.kakao.sdk.talk.appKey=abc;S.browser_fallback_url=https%3A%2F%2Fkauth.kakao.com%2F;end",
+        )
+        assertNotNull(intent)
+        assertEquals("com.kakao.talk.intent.action.CAPRI_LOGGED_IN_ACTIVITY", intent!!.action)
+        assertEquals("abc", intent.getStringExtra("com.kakao.sdk.talk.appKey"))
+        assertTrue(intent.hasCategory(Intent.CATEGORY_BROWSABLE))
+        assertNull(intent.component)
+    }
+
+    @Test fun anIntentLinkCannotHandOutAccessOrOpenLocalFiles() {
+        // 0x3 would let the app that opens read and write the address it is given.
+        assertEquals(Intent.FLAG_ACTIVITY_NEW_TASK, externalIntent("intent://x#Intent;scheme=foo;launchFlags=0x3;end")!!.flags)
+        assertNull(externalIntent("intent://dev.agentbrowser.files/a#Intent;scheme=content;end"))
+        assertNull(externalIntent("intent:///sdcard/a.apk#Intent;scheme=file;end"))
+    }
+
     @Test fun aPlainAppLinkBecomesAViewIntent() {
         val intent = externalIntent("agentbrowsertest://callback?code=42")!!
         assertEquals(Intent.ACTION_VIEW, intent.action)
