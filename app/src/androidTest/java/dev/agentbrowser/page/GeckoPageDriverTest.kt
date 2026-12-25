@@ -74,7 +74,6 @@ class GeckoPageDriverTest {
         val page = driver.snapshot()
         assertFalse(page.text.contains("secret123"))
         assertTrue(page.text.contains("""password "비밀번호" value="""""))
-        assertTrue(page.hasPasswordField)
     }
 
     @Test fun snapshotIsTruncated() = runBlocking {

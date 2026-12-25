@@ -757,7 +757,7 @@ private fun CommandBar(
                             Icon(Icons.Outlined.Translate, contentDescription = s.translationFailed, tint = colors.error)
                         }
                         // Some requests failed: the page is mostly translated, and a tap tries the rest again.
-                        is TranslationState.PartlyTranslated -> IconButton(onClick = onTranslate) {
+                        TranslationState.PartlyTranslated -> IconButton(onClick = onTranslate) {
                             Icon(Icons.Outlined.Translate, contentDescription = s.partlyTranslated, tint = colors.error)
                         }
                     }
@@ -861,7 +861,7 @@ private fun CommandBar(
                                 item(s.translatePage, Icons.Outlined.Translate, enabled = !onStartPage, action = onTranslate)
                             is TranslationState.Working -> item(s.cancelTranslation, Icons.Outlined.Translate, action = onShowOriginal)
                             TranslationState.Translated -> item(s.showOriginal, Icons.Outlined.Translate, action = onShowOriginal)
-                            is TranslationState.PartlyTranslated -> {
+                            TranslationState.PartlyTranslated -> {
                                 item(s.translateTheRest, Icons.Outlined.Translate, action = onTranslate)
                                 item(s.showOriginal, Icons.Outlined.Translate, action = onShowOriginal)
                             }

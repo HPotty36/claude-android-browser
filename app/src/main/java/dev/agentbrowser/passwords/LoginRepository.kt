@@ -79,10 +79,6 @@ class LoginRepository(private val db: AppDatabase, private val secrets: SecretSt
         }
     }
 
-    suspend fun forOrigin(origin: String): List<ParsedLogin> = withContext(Dispatchers.IO) {
-        decryptAll { it == origin }
-    }
-
     /** Logins whose host is [domain] or one of its subdomains. */
     suspend fun forDomain(domain: String): List<ParsedLogin> = withContext(Dispatchers.IO) {
         val wanted = domain.lowercase()

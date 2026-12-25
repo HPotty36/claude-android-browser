@@ -8,9 +8,9 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.jsonObject
 
 internal fun toolUse(id: String, name: String, input: String) =
-    ClaudeReply(listOf(Block.ToolUse(id, name, Json.parseToJsonElement(input).jsonObject)), "tool_use")
+    ClaudeReply(listOf(Block.ToolUse(id, name, Json.parseToJsonElement(input).jsonObject)))
 
-internal fun text(value: String) = ClaudeReply(listOf(Block.Text(value)), "end_turn")
+internal fun text(value: String) = ClaudeReply(listOf(Block.Text(value)))
 
 internal class FakeClaudeClient(vararg steps: () -> ClaudeReply) : ClaudeClient {
     private val queue = ArrayDeque(steps.toList())
@@ -41,7 +41,7 @@ internal class FakePageDriver : PageDriver {
 
     override suspend fun snapshot(): PageSnapshot {
         snapshots++
-        return PageSnapshot(pageUrl ?: "https://ex.com/", "Ex", "[1] button \"검색\"", false)
+        return PageSnapshot(pageUrl ?: "https://ex.com/", "Ex", "[1] button \"검색\"")
     }
     override suspend fun elementLabel(ref: Int) = labels[ref]
     override suspend fun elementRiskText(ref: Int) = riskTexts[ref] ?: labels[ref]

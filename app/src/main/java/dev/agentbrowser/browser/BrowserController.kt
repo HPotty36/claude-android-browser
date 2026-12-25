@@ -152,8 +152,7 @@ class BrowserController(
     var strings: () -> Strings = { En }
 
     /** What the engine does to keep sites from following the user. */
-    var privacy: Privacy = privacy
-        private set
+    private var privacy: Privacy = privacy
 
     fun setPrivacy(privacy: Privacy) {
         this.privacy = privacy
@@ -592,7 +591,7 @@ class BrowserController(
      * Forgets what normal tabs kept: cookies, site data, caches, site settings and every tab's history.
      * Private tabs keep none of it to begin with.
      */
-    fun clearBrowsingData(done: () -> Unit = {}) {
+    fun clearBrowsingData(done: () -> Unit) {
         _tabs.value.forEach { it.session.purgeHistory() }
         val flags = StorageController.ClearFlags.SITE_DATA or
             StorageController.ClearFlags.ALL_CACHES or
@@ -667,7 +666,7 @@ class BrowserController(
         val finder = session.finder
         finder.displayFlags = GeckoSession.FINDER_DISPLAY_HIGHLIGHT_ALL or GeckoSession.FINDER_DISPLAY_DRAW_LINK_OUTLINE
         val flags = if (backwards) GeckoSession.FINDER_FIND_BACKWARDS else GeckoSession.FINDER_FIND_FORWARD
-        finder.find(text, flags).await()?.let { FindResult(found = it.found, current = it.current, total = it.total) }
+        finder.find(text, flags).await()?.let { FindResult(current = it.current, total = it.total) }
     }
 
     /** Takes the highlighting of a search off the page. */
@@ -697,4 +696,4 @@ class BrowserController(
 }
 
 /** Where a search on a page got to: the match shown, of how many; 0 of 0 when there is none. */
-data class FindResult(val found: Boolean, val current: Int, val total: Int)
+data class FindResult(val current: Int, val total: Int)

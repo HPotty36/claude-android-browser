@@ -164,10 +164,4 @@ class BookmarkRepositoryTest {
             context.deleteDatabase(name)
         }
     }
-
-    @Test fun deleteByUrlRemovesOnlyThatUrl() = runBlocking {
-        repo.import(listOf(a, b))
-        repo.deleteByUrl("https://a.com/")
-        assertEquals(listOf("https://b.com/"), repo.all.value.map { it.url })
-    }
 }

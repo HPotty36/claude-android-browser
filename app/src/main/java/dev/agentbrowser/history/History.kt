@@ -86,7 +86,7 @@ sealed interface VisitDay {
     data class On(val date: LocalDate) : VisitDay
 }
 
-fun visitDay(visitedAt: Long, now: Long, zone: ZoneId = ZoneId.systemDefault()): VisitDay {
+fun visitDay(visitedAt: Long, now: Long, zone: ZoneId): VisitDay {
     val day = Instant.ofEpochMilli(visitedAt).atZone(zone).toLocalDate()
     val today = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
     return when (day) {

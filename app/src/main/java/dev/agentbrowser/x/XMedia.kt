@@ -20,10 +20,9 @@ data class XVideo(val thumbnailUrl: String?, val durationMs: Long?, val gif: Boo
 }
 
 /** A post and the videos in it. [author] is the handle without the @, when the answer named it. */
-data class XPost(val id: String, val author: String?, val text: String, val videos: List<XVideo>)
+data class XPost(val id: String, val author: String?, val videos: List<XVideo>)
 
 private val SIZE_IN_ADDRESS = Regex("/(\\d{2,5})x(\\d{2,5})/")
-private val LINK = Regex("\\s*https?://\\S+")
 
 private fun JsonElement?.obj(): JsonObject? = this as? JsonObject
 private fun JsonElement?.array(): JsonArray? = this as? JsonArray
@@ -82,9 +81,8 @@ fun xPostsIn(body: String): List<XPost> {
                 if (id != null && media != null) {
                     val videos = media.mapNotNull { it.obj()?.let(::videoOf) }
                     if (videos.isNotEmpty() && id !in posts) {
-                        val text = (node["full_text"] ?: node["text"]).string().orEmpty()
                         val author = authorOf(holder) ?: node.at("user", "screen_name").string()
-                        posts[id] = XPost(id, author, LINK.replace(text, "").trim(), videos)
+                        posts[id] = XPost(id, author, videos)
                     }
                 }
                 val own = node.at("legacy", "id_str").string() ?: node["rest_id"].string()
@@ -152,7 +150,7 @@ class XVideos(private val limit: Int = 400) {
             val id = xPostRef(page)?.id ?: return
             if (synchronized(this) { id in store(private) }) return
             val video = xVideoInText(body) ?: return
-            XPost(id, xAuthorIn(page), "", listOf(video))
+            XPost(id, xAuthorIn(page), listOf(video))
         } else null
         synchronized(this) {
             val target = store(private)

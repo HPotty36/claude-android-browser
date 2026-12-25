@@ -6,7 +6,7 @@ import android.view.KeyEvent
  * Whether a key pressed in the message box sends the message. With a hardware keyboard Enter sends, as in any
  * chat; Shift+Enter or Alt+Enter starts a new line.
  */
-fun sendsMessage(keyCode: Int, shift: Boolean, ctrl: Boolean, alt: Boolean): Boolean =
+fun sendsMessage(keyCode: Int, shift: Boolean, alt: Boolean): Boolean =
     (keyCode == KeyEvent.KEYCODE_ENTER || keyCode == KeyEvent.KEYCODE_NUMPAD_ENTER) && !shift && !alt
 
 /** [text] with a line break in place of the selection, and where the cursor goes after it. */

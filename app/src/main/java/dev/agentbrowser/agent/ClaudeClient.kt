@@ -14,7 +14,7 @@ data class Message(val role: String, val content: List<Block>)
 
 data class ToolDef(val name: String, val description: String, val inputSchema: JsonObject)
 
-data class ClaudeReply(val content: List<Block>, val stopReason: String)
+data class ClaudeReply(val content: List<Block>)
 
 sealed class ClaudeError(message: String) : Exception(message) {
     class Auth : ClaudeError("The API key is missing or was rejected.")

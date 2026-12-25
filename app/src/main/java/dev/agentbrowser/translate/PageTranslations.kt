@@ -13,19 +13,19 @@ sealed interface TranslationState {
     /** [done] of [total] requests have come back; both are 0 while the page is still being read. */
     data class Working(val done: Int, val total: Int) : TranslationState
     data object Translated : TranslationState
-    /** Translated, except [missed] pieces whose requests failed; asking again translates just those. */
-    data class PartlyTranslated(val missed: Int) : TranslationState
+    /** Translated, except for pieces whose requests failed; asking again translates just those. */
+    data object PartlyTranslated : TranslationState
     data object Failed : TranslationState
 }
 
 /** Where a tab stands after a run that ended with [result], when it stood at [before] as the run began. */
 fun translationOutcome(before: TranslationState, result: TranslationResult): TranslationState {
-    val shown = before == TranslationState.Translated || before is TranslationState.PartlyTranslated
+    val shown = before == TranslationState.Translated || before == TranslationState.PartlyTranslated
     return when {
         result.total == 0 -> if (shown) TranslationState.Translated else TranslationState.Off
         result.translated == result.total -> TranslationState.Translated
         result.translated == 0 && !shown -> TranslationState.Failed
-        else -> TranslationState.PartlyTranslated(missed = result.total - result.translated)
+        else -> TranslationState.PartlyTranslated
     }
 }
 
@@ -103,7 +103,7 @@ class PageTranslations(
             throw e
         } catch (e: Exception) {
             // The page could not be read: what an earlier run put on it is still there.
-            if (before is TranslationState.PartlyTranslated) before else TranslationState.Failed
+            if (before == TranslationState.PartlyTranslated) before else TranslationState.Failed
         }
         tab.setTranslation(state)
     }

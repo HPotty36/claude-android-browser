@@ -2,7 +2,6 @@ package dev.agentbrowser.chat
 
 import dev.agentbrowser.agent.AgentEvent
 import dev.agentbrowser.agent.AgentLoop
-import dev.agentbrowser.ui.En
 import dev.agentbrowser.ui.Strings
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
@@ -23,7 +22,7 @@ sealed interface ChatItem {
 class ChatViewModel(
     private val loop: AgentLoop,
     private val scope: CoroutineScope,
-    private val strings: () -> Strings = { En },
+    private val strings: () -> Strings,
 ) {
     private val _items = MutableStateFlow<List<ChatItem>>(emptyList())
     private val _running = MutableStateFlow(false)

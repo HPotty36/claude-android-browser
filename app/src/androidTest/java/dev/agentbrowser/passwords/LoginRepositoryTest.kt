@@ -31,11 +31,6 @@ class LoginRepositoryTest {
         }
     }
 
-    @Test fun forOriginDecrypts() = runBlocking {
-        repo.import(listOf(google, other))
-        assertEquals(listOf(google), repo.forOrigin("https://accounts.google.com"))
-    }
-
     @Test fun forDomainMatchesSubdomainsOnly() = runBlocking {
         repo.import(listOf(google, other))
         assertEquals(listOf(google), repo.forDomain("google.com"))
@@ -46,7 +41,7 @@ class LoginRepositoryTest {
     @Test fun importUpdatesExistingPair() = runBlocking {
         assertEquals(ImportResult(added = 1, skipped = 0), repo.import(listOf(google)))
         assertEquals(ImportResult(added = 0, skipped = 1), repo.import(listOf(google.copy(password = "pw-new"))))
-        assertEquals("pw-new", repo.forOrigin(google.origin).single().password)
+        assertEquals("pw-new", repo.forDomain("accounts.google.com").single().password)
     }
 
     @Test fun saveUpserts() = runBlocking {

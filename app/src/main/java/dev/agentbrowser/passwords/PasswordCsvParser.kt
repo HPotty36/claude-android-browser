@@ -1,6 +1,5 @@
 package dev.agentbrowser.passwords
 
-import java.net.URI
 
 /** [origin] is scheme://host[:port]. */
 data class ParsedLogin(val origin: String, val username: String, val password: String)

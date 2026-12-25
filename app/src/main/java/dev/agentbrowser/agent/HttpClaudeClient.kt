@@ -9,7 +9,6 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
-import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import kotlinx.serialization.json.put
@@ -112,7 +111,7 @@ class HttpClaudeClient(
                 else -> null
             }
         }
-        ClaudeReply(blocks, root["stop_reason"]?.jsonPrimitive?.contentOrNull.orEmpty())
+        ClaudeReply(blocks)
     } catch (e: Exception) {
         throw ClaudeError.Api(200, "The response could not be read.")
     }

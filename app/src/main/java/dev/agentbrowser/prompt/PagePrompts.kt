@@ -220,7 +220,7 @@ sealed class PagePrompt(
 
 /** The engine's list entry, as the list is shown. */
 private fun PromptDelegate.ChoicePrompt.Choice.node(): ChoiceNode =
-    ChoiceNode(id, label.orEmpty(), disabled, selected, separator, items?.map { it.node() })
+    ChoiceNode(id, label, disabled, selected, separator, items?.map { it.node() })
 
 /**
  * Every question a page can put to the user, kept in [prompts] for the screen to show one at a time. Saving and

@@ -59,7 +59,6 @@ class HttpClaudeClientTest {
         server.enqueue(ok("""{"content":[{"type":"text","text":"클릭할게요"},
             {"type":"tool_use","id":"tu_1","name":"click","input":{"ref":3}}],"stop_reason":"tool_use"}"""))
         val reply = client().send("sys", userText("go"), listOf(tool))
-        assertEquals("tool_use", reply.stopReason)
         assertEquals(Block.Text("클릭할게요"), reply.content[0])
         val use = reply.content[1] as Block.ToolUse
         assertEquals("tu_1", use.id)
@@ -123,6 +122,5 @@ class HttpClaudeClientTest {
         server.enqueue(ok("""{"content":["bad",{"type":"text","text":null},{"type":"tool_use","id":null,"name":"click"},{"type":"text","text":"ok"}],"stop_reason":null}"""))
         val reply = client().send("sys", userText("go"), listOf(tool))
         assertEquals(listOf(Block.Text("ok")), reply.content)
-        assertEquals("", reply.stopReason)
     }
 }

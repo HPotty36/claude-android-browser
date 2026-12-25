@@ -2,7 +2,6 @@ package dev.agentbrowser.agent
 
 import dev.agentbrowser.page.ActionResult
 import dev.agentbrowser.page.PageDriver
-import dev.agentbrowser.ui.En
 import dev.agentbrowser.ui.Strings
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -45,7 +44,7 @@ class AgentLoop(
     /** Saves the video of the post the current page shows; null where there is nothing to save with. */
     private val videoSaver: VideoSaver? = null,
     /** The language of what the user sees: action descriptions and failure notices. */
-    private val strings: () -> Strings = { En },
+    private val strings: () -> Strings,
 ) {
     /** What happened, with the [generation] it happened in. */
     private val _events = MutableSharedFlow<Pair<Long, AgentEvent>>(extraBufferCapacity = 64)

@@ -33,8 +33,6 @@ interface TranslatablePage {
     /** The pieces of visible text that have not been translated yet, up to about [maxChars] of it. */
     suspend fun collect(maxChars: Int = MAX_COLLECT_CHARS): List<TextItem>
     suspend fun apply(items: List<TextItem>)
-    /** Puts every translated piece back as it was. */
-    suspend fun restore()
 
     /** Emits when text the page did not have when it was read shows up, so it can be translated too. */
     val changes: Flow<Unit> get() = emptyFlow()
@@ -378,13 +376,13 @@ class Translator(
             if (result.total == 0) continue
             // Each run reads all the text still waiting, what an earlier run missed too: this one says where it stands.
             val missed = result.total - result.translated
-            setState(if (missed == 0) TranslationState.Translated else TranslationState.PartlyTranslated(missed))
+            setState(if (missed == 0) TranslationState.Translated else TranslationState.PartlyTranslated)
             if (missed > 0) return
         }
     }
 
     private fun showsTranslation(state: TranslationState) =
-        state == TranslationState.Translated || state is TranslationState.PartlyTranslated
+        state == TranslationState.Translated || state == TranslationState.PartlyTranslated
 
     /** A long run's translated parts as one text, a space between sentences and the run's own spaces at its ends. */
     private fun joinParts(parts: List<String>): String {

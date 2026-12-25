@@ -93,18 +93,10 @@ class Downloads(
     /** Fetches [url] and saves it as [name]. */
     fun fetch(url: String, name: String, mime: String?) {
         start(name, mime) { out, onProgress ->
-            val call = client.newCall(Request.Builder().url(url).build())
-            val cancelHandle = kotlin.coroutines.coroutineContext[Job]?.invokeOnCompletion {
-                if (it is CancellationException) call.cancel()
-            }
-            try {
-                call.execute().use { response ->
-                    if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
-                    val body = response.body ?: throw IOException("empty answer")
-                    body.byteStream().use { copy(it, out, body.contentLength().takeIf { size -> size > 0 }, onProgress) }
-                }
-            } finally {
-                cancelHandle?.dispose()
+            client.newCall(Request.Builder().url(url).build()).execute().use { response ->
+                if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
+                val body = response.body ?: throw IOException("empty answer")
+                body.byteStream().use { copy(it, out, body.contentLength().takeIf { size -> size > 0 }, onProgress) }
             }
         }
     }

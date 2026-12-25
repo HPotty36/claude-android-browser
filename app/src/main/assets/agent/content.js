@@ -147,21 +147,18 @@
   function snapshot() {
     refs = new Map();
     const lines = [];
-    let hasPasswordField = false;
     let ref = 0;
     for (const el of document.querySelectorAll(SELECTOR)) {
       if (!visible(el)) continue;
       ref += 1;
       refs.set(ref, el);
-      if (kindOf(el) === "password" || isSensitiveInput(el)) hasPasswordField = true;
       lines.push(describe(ref, el));
     }
-    if (!hasPasswordField) hasPasswordField = hasSensitiveFieldInRoot(document);
     const body = document.body ? document.body.innerText : "";
     const bodyText = body.replace(/[ \t\u00a0]+/g, " ").replace(/\n\s*\n\s*\n+/g, "\n\n").trim();
     let text = lines.join("\n") + "\n--- page text ---\n" + bodyText;
     if (text.length > MAX_CHARS) text = text.slice(0, MAX_CHARS) + TRUNCATED;
-    return { url: location.href, title: document.title, text, hasPasswordField };
+    return { url: location.href, title: document.title, text };
   }
 
   function find(ref) {

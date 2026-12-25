@@ -24,7 +24,6 @@ class FollowTest {
         override suspend fun apply(items: List<TextItem>) {
             items.forEach { item -> applied[item.id] = item.text; waiting.removeAll { it.id == item.id } }
         }
-        override suspend fun restore() = Unit
     }
 
     private class Client(val fails: (String) -> Boolean = { false }) : TranslationClient {
@@ -84,12 +83,12 @@ class FollowTest {
         val client = Client(fails = { it == "bad" })
         follow(page, client, { page.waiting += TextItem(1, "bad") }, { page.waiting += TextItem(2, "good") })
         assertEquals(1, client.calls.size)
-        assertEquals(TranslationState.PartlyTranslated(missed = 1), state)
+        assertEquals(TranslationState.PartlyTranslated, state)
     }
 
     // The run before missed some text: the next report asks for it again with the new text.
     @Test fun aPartlyTranslatedPageThatGetsEverythingIsTranslated() = runBlocking {
-        state = TranslationState.PartlyTranslated(missed = 1)
+        state = TranslationState.PartlyTranslated
         val page = LivePage().apply { waiting += TextItem(1, "missed") }
         follow(page, Client(), { page.waiting += TextItem(2, "new") })
         assertEquals(mapOf(1 to "<missed>", 2 to "<new>"), page.applied)

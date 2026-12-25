@@ -14,7 +14,6 @@ class TranslatorTest {
         val applied = mutableMapOf<Int, String>()
         override suspend fun collect(maxChars: Int): List<TextItem> = items
         override suspend fun apply(items: List<TextItem>) { items.forEach { applied[it.id] = it.text } }
-        override suspend fun restore() = applied.clear()
     }
 
     private class FakeClient(val fail: (List<String>) -> Boolean = { false }) : TranslationClient {
@@ -288,16 +287,16 @@ class TranslatorTest {
     @Test fun aRunThatTranslatedEverythingIsTranslated() =
         assertEquals(TranslationState.Translated, translationOutcome(TranslationState.Off, TranslationResult(3, 3)))
     @Test fun aRunThatMissedSomeSaysHowMany() =
-        assertEquals(TranslationState.PartlyTranslated(missed = 2), translationOutcome(TranslationState.Off, TranslationResult(1, 3)))
+        assertEquals(TranslationState.PartlyTranslated, translationOutcome(TranslationState.Off, TranslationResult(1, 3)))
     @Test fun aRunThatTranslatedNothingFailed() =
         assertEquals(TranslationState.Failed, translationOutcome(TranslationState.Off, TranslationResult(0, 3)))
     @Test fun aPageWithNothingToTranslateStaysAsItWas() =
         assertEquals(TranslationState.Off, translationOutcome(TranslationState.Off, TranslationResult(0, 0)))
     @Test fun tryingAgainWithNothingLeftLeavesThePageTranslated() =
-        assertEquals(TranslationState.Translated, translationOutcome(TranslationState.PartlyTranslated(2), TranslationResult(0, 0)))
+        assertEquals(TranslationState.Translated, translationOutcome(TranslationState.PartlyTranslated, TranslationResult(0, 0)))
     @Test fun tryingAgainAndFailingKeepsWhatWasTranslated() = assertEquals(
-        TranslationState.PartlyTranslated(missed = 2),
-        translationOutcome(TranslationState.PartlyTranslated(2), TranslationResult(0, 2)),
+        TranslationState.PartlyTranslated,
+        translationOutcome(TranslationState.PartlyTranslated, TranslationResult(0, 2)),
     )
 
     // A retired translation model is replaced by the chat model rather than failing every page from then on.

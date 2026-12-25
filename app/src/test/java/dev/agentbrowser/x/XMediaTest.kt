@@ -35,7 +35,6 @@ class XMediaTest {
         val found = xPostsIn(body).single()
         assertEquals("100", found.id)
         assertEquals("who", found.author)
-        assertEquals("look at this", found.text)
         val only = found.videos.single()
         assertEquals(listOf(720, 360, 270), only.variants.map { it.height })
         assertEquals(1280, only.best.width)
@@ -122,7 +121,7 @@ class XMediaTest {
     }
 
     @Test fun filesAreNamedAfterTheirPost() {
-        val one = XPost("100", "who", "", listOf(XVideo(null, null, false, listOf(XVariant("https://v/a.mp4", 1, 0, 0)))))
+        val one = XPost("100", "who", listOf(XVideo(null, null, false, listOf(XVariant("https://v/a.mp4", 1, 0, 0)))))
         assertEquals("who-100.mp4", xFileName(one, 0, 1))
         assertEquals("who-100-2.mp4", xFileName(one, 1, 3))
         assertEquals("x-100.mp4", xFileName(one.copy(author = null), 0, 1))
@@ -195,7 +194,7 @@ class XMediaTest {
     }
 
     @Test fun xFileNameStripsPathSeparatorsFromAuthorAndId() {
-        val dirty = XPost("../100", "../evil/user", "", listOf(XVideo(null, null, false, listOf(XVariant("https://v/a.mp4", 1, 0, 0)))))
+        val dirty = XPost("../100", "../evil/user", listOf(XVideo(null, null, false, listOf(XVariant("https://v/a.mp4", 1, 0, 0)))))
         assertEquals("eviluser-100.mp4", xFileName(dirty, 0, 1))
     }
 }

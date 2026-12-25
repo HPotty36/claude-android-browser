@@ -24,9 +24,7 @@ data class Bookmark(
 }
 
 /** What a deletion took away, so it can be put back as it was. */
-data class Removal(val bookmarks: List<Bookmark>, val folders: List<String>) {
-    val isEmpty: Boolean get() = bookmarks.isEmpty() && folders.isEmpty()
-}
+data class Removal(val bookmarks: List<Bookmark>, val folders: List<String>)
 
 class BookmarkRepository(private val db: AppDatabase) {
     private val writeMutex = Mutex()
@@ -208,10 +206,6 @@ class BookmarkRepository(private val db: AppDatabase) {
         val bookmarks = loadBookmarks().filter { it.id in wanted }
         bookmarks.forEach { delete("bookmarks", "id = ?", arrayOf(it.id.toString())) }
         Removal(bookmarks, emptyList())
-    }
-
-    suspend fun deleteByUrl(url: String) = write {
-        delete("bookmarks", "url = ?", arrayOf(url))
     }
 
     /** Puts back what a deletion took away: the folders, and each bookmark as it was, where it was. */

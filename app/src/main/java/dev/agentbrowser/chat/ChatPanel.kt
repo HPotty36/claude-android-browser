@@ -247,7 +247,7 @@ fun ChatPanel(
                         val key = event.nativeKeyEvent
                         val fromKeyboard = key.deviceId != KeyCharacterMap.VIRTUAL_KEYBOARD
                         if (fromKeyboard && key.action == AndroidKeyEvent.ACTION_DOWN &&
-                            sendsMessage(key.keyCode, key.isShiftPressed, key.isCtrlPressed, key.isAltPressed)
+                            sendsMessage(key.keyCode, key.isShiftPressed, key.isAltPressed)
                         ) {
                             hardwareEnterAt[0] = SystemClock.uptimeMillis()
                         }
@@ -260,7 +260,7 @@ fun ChatPanel(
                         val enter = key.keyCode == AndroidKeyEvent.KEYCODE_ENTER || key.keyCode == AndroidKeyEvent.KEYCODE_NUMPAD_ENTER
                         when {
                             !hardware -> false
-                            sendsMessage(key.keyCode, key.isShiftPressed, key.isCtrlPressed, key.isAltPressed) -> {
+                            sendsMessage(key.keyCode, key.isShiftPressed, key.isAltPressed) -> {
                                 if (down && key.repeatCount == 0) {
                                     hardwareEnterAt[0] = 0L
                                     submit()

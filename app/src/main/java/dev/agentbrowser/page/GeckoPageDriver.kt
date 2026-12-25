@@ -38,9 +38,9 @@ class GeckoPageDriver(
     private val session: GeckoSession,
     private val capture: suspend () -> Bitmap?,
     /** The questions the page has on screen for the user; it cannot answer while one is open. */
-    private val dialogs: DialogWatch = DialogWatch(),
-    /** Current URL of the tab this driver belongs to, when known. */
-    private val pageUrl: () -> String = { "" },
+    private val dialogs: DialogWatch,
+    /** Current URL of the tab this driver belongs to; empty when not known. */
+    private val pageUrl: () -> String,
 ) : PageDriver, TranslatablePage, WebExtension.MessageDelegate, WebExtension.PortDelegate {
 
     private class Pending(val port: WebExtension.Port, val reply: CompletableDeferred<JSONObject?>)
@@ -132,11 +132,10 @@ class GeckoPageDriver(
                     url = reply.json.optString("url"),
                     title = reply.json.optString("title"),
                     text = reply.json.optString("text"),
-                    hasPasswordField = reply.json.optBoolean("hasPasswordField"),
                 )
             }
         }
-        return PageSnapshot("", "", "$NO_RESPONSE It may still be loading, or it is a page that cannot be read.", false)
+        return PageSnapshot("", "", "$NO_RESPONSE It may still be loading, or it is a page that cannot be read.")
     }
 
     private suspend fun info(ref: Int): JSONObject? =
@@ -217,7 +216,8 @@ class GeckoPageDriver(
         call("apply", JSONObject().put("items", array))
     }
 
-    override suspend fun restore() {
+    /** Puts every translated piece back as it was. */
+    suspend fun restore() {
         call("restore")
     }
 

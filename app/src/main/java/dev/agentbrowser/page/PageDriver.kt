@@ -1,6 +1,6 @@
 package dev.agentbrowser.page
 
-data class PageSnapshot(val url: String, val title: String, val text: String, val hasPasswordField: Boolean)
+data class PageSnapshot(val url: String, val title: String, val text: String)
 
 sealed interface ActionResult {
     data class Ok(val detail: String) : ActionResult
